@@ -141,8 +141,8 @@ function walk(repoRoot, rel) {
   return out;
 }
 
-/** Project lesson files matching the `local` globs, sorted. @param {string} repoRoot @param {string[]} globs */
-function localFiles(repoRoot, globs) {
+/** Project lesson files matching the `local` globs (repo-relative POSIX paths), sorted. @param {string} repoRoot @param {string[]} globs */
+export function localFiles(repoRoot, globs) {
   const files = new Set();
   for (const glob of globs) {
     const isMatch = picomatch(glob, { dot: true });

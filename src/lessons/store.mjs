@@ -34,10 +34,18 @@ export function resolveStore(cwd) {
   const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
   // A plain file named `.trust` is not adoption (writing .trust/.session under it would fail).
   const adopted = fs.existsSync(path.join(repoRoot, 'trust.config.json')) || isDir(path.join(repoRoot, '.trust'));
-  if (adopted) return { repoRoot, adopted, dir: path.join(repoRoot, '.trust') };
+  return { repoRoot, adopted, dir: adopted ? path.join(repoRoot, '.trust') : userStoreDir(repoRoot) };
+}
+
+/**
+ * The user-level lesson data directory for a repo: <TRUST_KIT_HOME ?? ~/.trust-kit>/repos/<sha256(repoRoot) first 16 hex>.
+ * Used by non-adopted repos; `trust-kit init` moves its corrections into the repo.
+ * @param {string} repoRoot absolute, realpath'd repo root (as resolveStore returns it) @returns {string}
+ */
+export function userStoreDir(repoRoot) {
   const home = process.env.TRUST_KIT_HOME || path.join(os.homedir(), '.trust-kit');
   const sha16 = crypto.createHash('sha256').update(repoRoot).digest('hex').slice(0, 16);
-  return { repoRoot, adopted, dir: path.join(home, 'repos', sha16) };
+  return path.join(home, 'repos', sha16);
 }
 
 /** @param {Store} store @param {string} sessionId */

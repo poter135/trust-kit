@@ -25,6 +25,8 @@ import { appendCorrection, labelCorrection, readCorrections, CorrectionError } f
 import { sessionLessons } from '../src/lessons/match.mjs';
 import { lessonStatus, unclassifiedCount, unclassifiedHint } from '../src/lessons/status.mjs';
 import { LessonError } from '../src/lessons/schema.mjs';
+import { initProject } from '../src/lessons/init.mjs';
+import { exportLesson } from '../src/lessons/export.mjs';
 
 /** Thrown for bad CLI input; printed without a stack, exit 1 (or `exitCode`). */
 class UsageError extends Error {
@@ -115,7 +117,8 @@ const SUBCOMMANDS = {
     desc: `lessons library (--root <dir>, default cwd): \`lessons verify\` checks ${LESSONS_FILE} (lesson/remedy ids exist; warn/enforce remedies name an enforced rule; exit 1 on problems); `
       + '`lessons status [--json]` lists confirmed corrections per lesson, guardian and escalation suggestions; '
       + '`lessons set <lesson> <remedy> --mode off|warn|enforce [--rule <id>]` and `lessons dismiss <lesson> --until <YYYY-MM-DD>` write the settings (set then runs verify; exit 1 on problems); '
-      + '`lessons check --session <id>` lists lessons this session triggered, their warn/enforce remedies and pending suggestions (always exit 0)',
+      + '`lessons check --session <id>` lists lessons this session triggered, their warn/enforce remedies and pending suggestions (always exit 0); '
+      + '`lessons export <id> [--out <file>] [--banned a,b]` prints a project lesson as a trust-kit library file (exit 1 without writing when it names the project)',
     run(flags, positional) {
       const root = typeof flags.root === 'string' ? flags.root : process.cwd();
       const [action, ...args] = positional;
@@ -199,9 +202,38 @@ const SUBCOMMANDS = {
           }
           return 0;
         },
+        export() {
+          const [id] = args;
+          if (!id) throw new UsageError('lessons export: usage: lessons export <id> [--out <file>] [--banned a,b]', 2);
+          const store = resolveStore(root);
+          if (!store) throw new UsageError('lessons export: not inside a git repository; run it from the repo the lesson belongs to');
+          const extraBanned = typeof flags.banned === 'string' ? flags.banned.split(',').map((s) => s.trim()).filter(Boolean) : [];
+          const { json, problems } = exportLesson({ repoRoot: store.repoRoot, id, extraBanned });
+          if (problems.length > 0) {
+            for (const p of problems) console.error(`✗ ${p}`);
+            console.error(`lessons export: ${problems.length} problem(s); nothing written`);
+            return 1;
+          }
+          if (typeof flags.out === 'string') {
+            fs.writeFileSync(flags.out, json);
+            console.error(`lessons export: ${id} → ${flags.out}`);
+          } else process.stdout.write(json);
+          return 0;
+        },
       };
       if (action && Object.hasOwn(actions, action)) return actions[action]();
       throw new UsageError(`lessons: ${action ? `unknown action "${action}"` : 'missing action'}; use one of: ${Object.keys(actions).join(', ')}`, 2);
+    },
+  },
+  init: {
+    desc: `adopt the repo containing --root (default cwd) for lessons: creates .trust/ and ${LESSONS_FILE} (detected stack) when missing, ignores .trust/.session/ in .gitignore, and moves corrections recorded before adoption (~/.trust-kit/repos/<hash>/) into .trust/corrections.jsonl; safe to re-run`,
+    run(flags) {
+      const store = resolveStore(typeof flags.root === 'string' ? flags.root : process.cwd());
+      if (!store) throw new UsageError('init: not inside a git repository; run it from the repo to adopt (git init first for a new project)');
+      const { created, moved } = initProject(store.repoRoot);
+      console.error(created.length ? `init: created ${created.join(', ')}` : `init: already adopted; ${LESSONS_FILE} left as is`);
+      console.error(`init: moved ${moved} correction line(s) into .trust/corrections.jsonl`);
+      return 0;
     },
   },
   corrections: {

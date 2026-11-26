@@ -5,9 +5,9 @@ import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { BANNED } from '../src/lessons/banned.mjs';
 
 const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const BANNED = ['Vwake', 'vwake', 'functions/src', 'lib/features'];
 const MSG = '核心不得依賴轉接層／專案';
 const IMPORT_RE = /(?:\bimport\s*(?:[^'"()]*?\bfrom\s*)?|\bexport\s+[^'"]*?\bfrom\s*|\bimport\s*\(\s*)['"]([^'"]+)['"]/g;
 
@@ -25,12 +25,14 @@ export function findViolations(root) {
   const runnersDir = path.join(srcDir, 'runners');
   const runnersIndex = path.join(runnersDir, 'index.mjs');
   const lessonsDir = path.join(root, 'lessons');
+  // The one file allowed to hold the banned strings: their definition.
+  const bannedFile = path.join(srcDir, 'lessons', 'banned.mjs');
   const out = [];
   for (const file of [...walk(srcDir), ...walk(lessonsDir)]) {
     const rel = path.relative(root, file);
     const text = fs.readFileSync(file, 'utf8');
     const inRunners = file.startsWith(runnersDir + path.sep);
-    text.split('\n').forEach((line, i) => {
+    if (file !== bannedFile) text.split('\n').forEach((line, i) => {
       for (const s of BANNED) {
         if (line.includes(s)) out.push(`${rel}:${i + 1}: contains "${s}" — ${MSG}`);
       }
