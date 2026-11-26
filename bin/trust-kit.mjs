@@ -17,7 +17,9 @@ import { resolveCommit, mergeBase, defaultBranchRef } from '../src/git.mjs';
 import { displayPath } from '../src/paths.mjs';
 import { runItemGate, gateOk, EXEMPTIONS_DIR } from '../src/item-gate.mjs';
 import { ITEMS_DIR } from '../src/items.mjs';
-import { verifyLessonSettings, SETTINGS_FILE as LESSONS_FILE } from '../src/lessons/settings.mjs';
+import { verifyLessonSettings, loadLessonSettings, activeLessons, SETTINGS_FILE as LESSONS_FILE } from '../src/lessons/settings.mjs';
+import { resolveStore } from '../src/lessons/store.mjs';
+import { appendCorrection, labelCorrection, CorrectionError } from '../src/lessons/corrections.mjs';
 import { LessonError } from '../src/lessons/schema.mjs';
 
 /** Thrown for bad CLI input; printed without a stack, exit 1 (or `exitCode`). */
@@ -121,6 +123,39 @@ const SUBCOMMANDS = {
       const [action] = positional;
       if (action && Object.hasOwn(actions, action)) return actions[action]();
       throw new UsageError(`lessons: ${action ? `unknown action "${action}"` : 'missing action'}; use one of: ${Object.keys(actions).join(', ')}`, 2);
+    },
+  },
+  corrections: {
+    desc: 'corrections log: `corrections add --lesson <id|none> [--files a,b] [--symptom <s>] [--session <id>]` records a confirmed correction and prints its id; `corrections label <id> <lesson|none> [--symptom <s>] [--dismiss]` confirms (or dismisses) one (repo from cwd)',
+    run(flags, positional) {
+      const store = resolveStore(process.cwd());
+      if (!store) throw new UsageError('corrections: not inside a git repository; run it from the repo the correction belongs to');
+      const lessonArg = (/** @type {unknown} */ v, /** @type {string} */ where) => {
+        if (typeof v !== 'string' || !v) throw new UsageError(`corrections: missing ${where} <lesson id|none>`, 2);
+        if (v === 'none') return null;
+        const ids = activeLessons({ repoRoot: store.repoRoot, settings: loadLessonSettings(store.repoRoot) }).map((l) => l.id);
+        if (!ids.includes(v)) throw new UsageError(`corrections: unknown lesson "${v}"; use one of: ${[...ids, 'none'].join(', ')}`);
+        return v;
+      };
+      const symptom = typeof flags.symptom === 'string' ? flags.symptom : null;
+      const [action, ...args] = positional;
+      if (action === 'add') {
+        const lesson = lessonArg(flags.lesson, '--lesson');
+        const files = typeof flags.files === 'string' ? flags.files.split(',').map((f) => f.trim()).filter(Boolean) : [];
+        const sessionId = typeof flags.session === 'string' ? flags.session : 'manual';
+        const c = appendCorrection(store, { sessionId, lesson, status: 'confirmed', files, symptom }, { recordQuote: false });
+        console.log(c.id);
+        return 0;
+      }
+      if (action === 'label') {
+        const [id, lessonId] = args;
+        if (!id) throw new UsageError('corrections label: missing <id>', 2);
+        const lesson = lessonArg(lessonId, 'label argument');
+        labelCorrection(store, id, { lesson, status: flags.dismiss === true ? 'dismissed' : 'confirmed', symptom });
+        console.error(`corrections: ${id} ${flags.dismiss === true ? 'dismissed' : 'confirmed'}`);
+        return 0;
+      }
+      throw new UsageError(`corrections: ${action ? `unknown action "${action}"` : 'missing action'}; use one of: add, label`, 2);
     },
   },
   protected: {
@@ -302,7 +337,7 @@ try {
   process.exitCode = await SUBCOMMANDS[sub].run(flags, positional);
 } catch (e) {
   if (e instanceof UsageError) { console.error(e.message); process.exit(e.exitCode); }
-  if (e instanceof TrustConfigError || e instanceof RulesError || e instanceof LessonError || e instanceof ItemError || e instanceof ApprovalError) { console.error(e.message); process.exit(1); }
+  if (e instanceof TrustConfigError || e instanceof RulesError || e instanceof LessonError || e instanceof CorrectionError || e instanceof ItemError || e instanceof ApprovalError) { console.error(e.message); process.exit(1); }
   console.error(e instanceof Error ? (e.stack ?? e.message) : String(e));
   process.exit(1);
 }
