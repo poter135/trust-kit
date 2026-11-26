@@ -1,5 +1,7 @@
 # 經驗庫（Lessons Library）Implementation Plan
 
+> **暫停執行（2026-11-26）：**spec §8.6–8.7 已改為由 pstack `/correct` 負責挖掘，本計畫尚未同步（需加候選檔 `candidates verify` 任務、改 Task 8 未歸類提示、Task 11 skill 與 README 的 pstack 段）。spec 再次核准後更新本計畫才可開工。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 讓 trust-kit 帶一份「容易犯的錯＋改善方法」經驗庫，以 Claude Code plugin 在任何專案自動提醒、記錄糾正、達門檻時建議調嚴，並能匯出新條目回流。

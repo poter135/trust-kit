@@ -1,6 +1,6 @@
 # 經驗庫：讓 trust-kit 記住容易犯的錯和改善方法
 
-> 狀態：設計草稿（2026-11-26，待使用者核准）。未寫程式。
+> 狀態：設計草稿（2026-11-26 使用者核准初版；同日依使用者決定改由 pstack `/correct` 負責挖掘，§8.6–8.7 修訂，待再次核准）。未寫程式。
 
 ## 1. 為什麼要做
 
@@ -28,7 +28,7 @@
 
 **非目標**
 - 把 Vwake 的檢查腳本搬進 trust-kit（那是做法 B，之後逐條做）。
-- 回頭挖掘歷史對話紀錄。
+- 自己寫挖掘（讀對話紀錄、分群找新類別）：交給 pstack `/correct`（§8.7）。
 - 依賴 GitHub Actions：Vwake 的 Actions 因費用停用（2026-11-26），提醒與紀錄全部在本機（Claude Code hook＋CLI）。
 - 自動啟用或自動升級檢查。
 
@@ -223,8 +223,68 @@ skill 要求 Claude 在宣稱完成、push、部署前執行 `trust-kit lessons 
 
 ### 8.6 新條目與回流
 
-- 未知類別（`lesson: null`）同一 `symptom` 文字相似的 confirmed 紀錄達 2 筆 → `lessons status` 建議新增專案條目；Claude 起草 `.trust/lessons/<id>.json`（同格式），使用者看過再 commit。
+找出「新的一類錯」（挖掘）交給 pstack 的 `/correct`（§8.7），trust-kit 不自己寫分群或分析。trust-kit 只做兩件事：
+
+- `lessons status` 列出未歸類（`lesson: null` 或 `none`）的 confirmed 糾正筆數；達 2 筆時建議跑挖掘（§8.7）。
+- 接收挖掘結果：候選檔 `.trust/candidates/<id>.json`（格式見 §8.7），由 `trust-kit candidates verify` 驗證格式。使用者挑選後，被採用的候選轉成專案條目 `.trust/lessons/<id>.json`（同 §6 格式），候選檔加 `"decision": "accepted" | "rejected"` 與日期保留作紀錄；需要新檢查時照既有規則表流程實作並登錄。
 - `trust-kit lessons export <id>`：把專案條目輸出成可放進 trust-kit `lessons/` 的檔案，檢查不含專案名稱、路徑覆寫與引用（只保留通用 stack 路徑）。要回流時由 Claude 在 trust-kit 開分支 PR，**push 前取得使用者同意**。
+### 8.7 挖掘：交給 pstack `/correct`（2026-11-26 使用者決定）
+
+pstack（官方來源 `cursor/plugins` 的 `pstack/`，MIT）的 `/correct` 會讀對話紀錄，找出重複兩次以上的錯，依「架構 → 型別／lint → 測試 → 文件」決定擋法，並維護「規則 ↔ 誰在擋」的表，和 trust-kit 規則表是同一個想法。分工如下：
+
+| 工作 | 誰負責 |
+|---|---|
+| 找出新的一類錯、建議擋在哪一層 | pstack `/correct` |
+| 被糾正當下自動記錄（`/correct` 的輸入之一） | trust-kit hook（§8.3） |
+| 跨專案可攜的經驗庫（preset） | trust-kit（§6、§7） |
+| 已知類別的次數統計與調嚴建議、監督等級 | trust-kit（§8.4、§8.5） |
+| 規則登記、紅綠燈、CI 強制（有 CI 時）、核對「已啟用的檢查真的存在」 | trust-kit（既有 `rules verify` 與 `lessons verify`） |
+
+**只出報告，不改 repo。**`/correct` 預設會直接改 repo、一類一個 commit。trust-lessons skill 規定呼叫方式：
+
+1. 先確認工作樹乾淨（`git status --porcelain` 為空）；不乾淨就請使用者先處理，不跑。
+2. 呼叫 `/correct` 時明確要求「只輸出候選報告，不修改任何檔案、不 commit」，並把 `.trust/corrections.jsonl`（或 `~/.trust-kit/repos/<…>/corrections.jsonl`）列為輸入來源之一，連同對話紀錄。
+3. 跑完再看一次工作樹：除了報告檔以外有任何改動，就停下來告訴使用者（不自動還原，因為可能有使用者自己的檔案）。
+4. Claude 把報告的每一類轉成候選檔 `.trust/candidates/<id>.json`，跑 `trust-kit candidates verify`，再交使用者挑選。
+
+**候選檔格式**（`trust-kit/candidate@1`）：
+
+```json
+{
+  "format": "trust-kit/candidate@1",
+  "id": "cand-20261126-ui-copy-drift",
+  "source": { "tool": "pstack/correct", "version": "<pstack commit 前 12 碼>", "report": "<報告檔相對路徑>" },
+  "summary": "改了行為沒有連帶改各語系文案",
+  "occurrences": 3,
+  "evidence": [ { "correction": "c-20261120-ab12" }, { "session": "<session id 前 8 碼>", "date": "2026-11-21" } ],
+  "matchesLesson": null,
+  "proposed": { "layer": "machine", "supervision": "machine", "check": "l10n 字串與程式常數比對 lint", "condition": "…可判定的通過條件…" },
+  "decision": null
+}
+```
+
+- `occurrences` ≥ 2、`evidence` 至少 2 筆、`proposed.condition` 非空、`proposed.layer` 屬 `LAYERS`，否則 `candidates verify` 失敗。
+- `matchesLesson` 不是 null 時表示是既有條目的新症狀：採用後改為在該條目加 `symptoms` 或 remedy，不另立條目。
+
+**沒有安裝 pstack 時的退路**（trust-kit 不依賴 pstack 也能完整運作 §8.1–8.5）：
+
+- 糾正照常記錄；已知類別的統計、調嚴建議照常運作。
+- 未歸類糾正達 2 筆時，`lessons status` 與 SessionStart 提醒改為：「有 N 筆未歸類糾正。可安裝 pstack 的 correct 分析（見 trust-kit README），或請 Claude 依紀錄手動起草候選檔」。手動起草的候選檔 `source.tool` 寫 `manual`，同樣走 `candidates verify`。
+- 不提示安裝 `michael-denyer/pstack-claude`：它的 SessionStart hook 會把任務導到 poteto-mode，與 superpowers 等主流程衝突。
+
+**版本與同步：**
+
+- 只採用官方 `cursor/plugins` 的 `pstack/`，trust-kit README 記錄**測試過的 pstack commit**（固定版本）與安裝方式（只裝 `correct` 一個 skill 或使用者決定的子集，不整包）；trust-kit 不 vendored pstack。
+- 升級：使用者決定要升時，在新 commit 上對一份固定的範例對話與範例 `corrections.jsonl` 跑一次 `/correct`（只出報告），確認仍能轉成合法候選檔，再更新 README 記錄的 commit。
+- pstack skill 內的 Cursor 用語依其 `docs/harness/claude-code.md` 對照；需要改寫時放在使用者自己的 skill 目錄，不改上游。
+
+**與使用者的 pstack 試用（2026-11-26 起，在 trust-kit repo 試 1～2 週）的關係：**
+
+- 本設計只有「挖掘新類別」依賴 pstack，而且是軟依賴（有退路）。實作順序把 pstack 接入放在最後，試用結果出來前先做不依賴 pstack 的部分。
+- 試用結果可能的影響：`/correct` 好用 → 照本節接入；`/correct` 好用但其他 skill 衝突 → 只裝 `correct`；`/correct` 不穩定、成本過高或常無視「只出報告」→ 退路（手動起草候選檔）變成主要做法，候選檔格式不變；試用中若發現 pstack 已能完成本設計其他部分（例如記錄糾正），再回來縮小 trust-kit 範圍。
+
+### 8.8 經驗庫自身的檢查
+
 - trust-kit 本身也有一條測試：`lessons/*.json` 全部通過 schema 驗證，且不含 `.trust/lessons.json` 以外才會出現的專案字樣（沿用 boundaries 的禁用字清單機制）。
 
 ## 9. 驗收：以「前端改壞」為例
@@ -255,6 +315,7 @@ skill 要求 Claude 在宣稱完成、push、部署前執行 `trust-kit lessons 
 - 沒採用 trust-kit 的 repo 不寫任何檔，紀錄先放 `~/.trust-kit/`，`trust-kit init` 時搬進 repo；`recordQuote` 預設關。
 - 糾正紀錄由 Claude 隨下一次 commit 提交，unconfirmed 也提交。
 - 放寬建議第一版只看「90 天無 confirmed 糾正」。
+- 候選檔格式 `trust-kit/candidate@1` 的欄位與驗證條件；`/correct` 跑完工作樹有改動時只停下回報、不自動還原；pstack 版本記在 README、不 vendored。
 - 第一版經驗庫只放 4 條（報告第 1–4 類）；第 5 類（把能做的步驟丟給使用者）與其他類等有改善方法的通過條件再加。
 - trust-kit 不執行專案的檢查，只提醒與核對「已宣稱啟用的檢查真的存在」；檢查程式要進 trust-kit 是做法 B，之後逐條做。
 - `package.json` 的 `private`／`UNLICENSED` 與公開 repo 不一致：plugin 用 git tag 安裝不需要發 npm，本設計不改；授權條款請使用者另外決定。
