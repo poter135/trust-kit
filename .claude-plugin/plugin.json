@@ -1,0 +1,17 @@
+{
+  "name": "trust-kit",
+  "description": "Lessons library for Claude Code: reminds Claude of mistakes that recur (frontend regressions, unverified 'done', stale main, stale facts) when it touches the matching files or commands, records the user's corrections, and suggests tightening checks.",
+  "version": "0.6.0",
+  "author": {
+    "name": "trust-kit contributors"
+  },
+  "homepage": "https://github.com/poter135/trust-kit",
+  "repository": "https://github.com/poter135/trust-kit",
+  "keywords": [
+    "lessons",
+    "corrections",
+    "hooks",
+    "verification",
+    "trust"
+  ]
+}
