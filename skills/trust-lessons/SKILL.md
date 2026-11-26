@@ -51,7 +51,7 @@ session id 用 SessionStart 那一行 `（session：<session id>）` 裡的值�
 <trust-kit CLI> corrections add --lesson <id|none> --files a.css,b.html --symptom "<症狀>" --session <session id>
 ```
 
-**提交紀錄**：`.trust/corrections.jsonl` 由你在這個 session 的下一次 commit 一併提交（unconfirmed 的也提交，保留紀錄才能回溯誤判）；hook 不會自己 commit。未採用 trust-kit 的 repo 紀錄在使用者層級（見上），不用提交；之後在該 repo 跑 `<trust-kit CLI> init` 會搬進 `.trust/corrections.jsonl`。
+**提交紀錄**：`.trust/corrections.jsonl` 由你在這個 session 的下一次 commit 一併提交（unconfirmed 的也提交，保留紀錄才能回溯誤判）；hook 不會自己 commit。未採用 trust-kit 的 repo 紀錄在使用者層級（`~/.trust-kit/repos/<…>/`），不用提交；之後在該 repo 跑 `<trust-kit CLI> init` 會搬進 `.trust/corrections.jsonl`。
 
 ## 3. 調嚴建議
 
@@ -63,13 +63,15 @@ SessionStart 或 `lessons status` 出現「30 天內第 N 次：建議 … 升 �
   <trust-kit CLI> lessons set <lesson> <remedy> --mode warn|enforce --rule <規則 id>
   ```
 
-  `set` 會接著跑 `lessons verify`；失敗（例如規則不存在或不是 enforced）就照訊息補好，不要改成 `off` 了事。沒有檢查就宣稱 `enforce` 是本工具要防的事。
+  `set` 寫入前會先檢查條目、方法與規則（warn／enforce 必須指向 `.trust/rules.json` 裡 enforced 的規則），有問題就 exit 1、不寫檔；寫入後再跑 `lessons verify`。失敗就照訊息補好，不要改成 `off` 了事。沒有檢查就宣稱 `enforce` 是本工具要防的事。
 - 使用者拒絕：`<trust-kit CLI> lessons dismiss <lesson> --until <YYYY-MM-DD>`，期間不再提。
 - 「可考慮放寬」只列給使用者看，永遠由使用者決定。
 
 ## 4. 挖掘新的一類錯
 
 `lessons status` 或 SessionStart 說「有 N 筆未歸類糾正」時，向使用者提議挖掘；使用者同意才做。
+
+**先確認 repo 已採用 trust-kit**（根目錄有 `trust.config.json` 或 `.trust/` 目錄）。沒有的話，在寫任何 `.trust/candidates/` 檔之前先跑 `<trust-kit CLI> init`（並 commit 它建立的檔）：否則糾正紀錄還留在 `~/.trust-kit`，`candidates verify` 會把候選檔引用的糾正 id 報成不存在。
 
 ### 有安裝 pstack 的 `/correct` 時
 
@@ -124,4 +126,4 @@ SessionStart 或 `lessons status` 出現「30 天內第 N 次：建議 … 升 �
 <trust-kit CLI> lessons export <id> --out <檔案>
 ```
 
-它會拒絕含專案名稱、路徑覆寫或引用的條目（exit 1 且不寫檔）；照訊息改成通用寫法。之後在 trust-kit repo 開分支、放進 `lessons/`、跑 `npm test`。trust-kit 是公開 repo：**push、開 PR 前一定先取得使用者同意**。
+它只檢查這幾件事，有問題就 exit 1 且不寫檔：內建禁用字（專案名稱與專案路徑）、repo 資料夾名稱、`--banned` 指定的字，以及 `triggers.paths` 裡不是 `flutter`／`web` 的 key；專案的路徑覆寫、模式與規則本來就不會輸出。**它不會擋 `triggers.paths` 裡只適用這個專案的 glob**（例如某個專案特有的目錄名），所以 export 前你要自己逐條看過 glob，改成通用寫法再輸出。之後在 trust-kit repo 開分支、放進 `lessons/`、跑 `npm test`。trust-kit 是公開 repo：**push、開 PR 前一定先取得使用者同意**。

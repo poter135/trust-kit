@@ -94,16 +94,16 @@ claude plugin install trust-kit@trust-kit
 
 ### 會發生什麼
 
-- **提醒**：編輯的檔符合條目的 `paths`（依專案 stack），或 Bash 指令符合 `commands`，或 session 開始（`sessionStart` 條目）→ 注入條目的症狀、本專案各改善方法的狀態（`off`／`warn`／`enforce`，沒設定時顯示「未設定（建議 …）」）、交付前要做到的通過條件、近 30 天的 confirmed 糾正次數。每個 session 對同一（條目, 觸發種類）只提醒一次，所以開工時的 stale-main 提醒不會吃掉 push 前那次。
+- **提醒**：編輯的檔符合條目的 `paths`（依專案 stack），或 Bash 指令符合 `commands`，或 session 開始（`sessionStart` 條目）→ 注入條目的症狀、本專案各改善方法的狀態（`off`／`warn`／`enforce`，沒設定時顯示「未設定（建議 …）」，不在交付清單上的方法在狀態行附上通過條件，供參考）、交付前要做到的通過條件、近 30 天的 confirmed 糾正次數。每個 session 對同一（條目, 觸發種類）只提醒一次，所以開工時的 stale-main 提醒不會吃掉 push 前那次。
 - **指令比對**：Bash 指令先在引號外依 `&&`、`||`、`;`、`|`、換行切段，每段去掉開頭的 `NAME=值` 指派、`sudo` 與 `env` 指令（連同它的 `NAME=值`），並把 `git -C <路徑>`、`git -c <k=v>`、`git --no-pager` 視為 `git`，正規表示式逐段比對（`cd x && git push`、`env FOO=1 git push` 也會觸發）。
-- **記錄糾正**：使用者訊息含條目的 `correctionWords`，且本 session 觸發過該條目 → 記一筆 `unconfirmed`，並請 Claude 跟使用者確認分類（`corrections label`）；有糾正字但沒有對應條目 → 記 `lesson: null`。只有 `confirmed` 計入統計。
+- **記錄糾正**：使用者訊息含條目的 `correctionWords`，且本 session 觸發過該條目 → 記一筆 `unconfirmed`，並請 Claude 跟使用者確認分類（`corrections label`）；有糾正字但沒有對應條目 → 記 `lesson: null`，但只在本 session 有活動（改過檔或跑過觸發指令）時記、每個 session 最多一筆。超過 2000 字的訊息（多半是貼上的內容）一律不記。只有 `confirmed` 計入統計。
 - **調嚴建議**：條目在 `windowDays`（預設 30）天內 confirmed 達 `threshold`（預設 2）次 → SessionStart 注入建議，詳見 `lessons status`；使用者同意後先實作檢查、登錄 `.trust/rules.json`，再 `lessons set`。90 天沒有 confirmed 糾正的條目只在 `lessons status` 列為「可考慮放寬」。
 - **收尾**：skill 要求 Claude 在宣稱完成、push、部署前跑 `lessons check --session <id>`。這是提醒，不是閘門。該 session 沒有任何狀態紀錄時輸出「沒有這個 session 的紀錄：可能尚未編輯或觸發任何條目」，不會當作沒事。
 
 ### 寫檔位置
 
-- **已採用 trust-kit 的 repo**（根目錄有 `trust.config.json` 或 `.trust/` 目錄）：糾正紀錄 `.trust/corrections.jsonl`（只追加；`label` 以追加一筆 `{"ref":…}` 表示；由 Claude 隨下一次 commit 提交）、session 狀態 `.trust/.session/<session id>.json`（第一次寫入時自動把 `.trust/.session/` 加進 `.gitignore`）。
-- **其他 repo**：repo 裡**不寫任何檔**；寫到 `~/.trust-kit/repos/<repo 根目錄絕對路徑的 sha256 前 16 碼>/`（同樣的檔名）。環境變數 `TRUST_KIT_HOME` 可覆寫 `~/.trust-kit`（測試用）。`trust-kit init` 會把這裡的紀錄搬進 repo。
+- **已採用 trust-kit 的 repo**（根目錄有 `trust.config.json` 或 `.trust/` 目錄）：糾正紀錄 `.trust/corrections.jsonl`（只追加；`label` 以追加一筆 `{"ref":…}` 表示；由 Claude 隨下一次 commit 提交；兩個分支都追加時 git 會在這個檔衝突，所以 `trust-kit init` 會在 `.gitattributes` 加 `.trust/corrections.jsonl merge=union`，自己採用的 repo 也建議加這行）、session 狀態 `.trust/.session/<session id>.json`（第一次寫入時自動把 `.trust/.session/` 加進 `.gitignore`）。
+- **其他 repo**：repo 裡**不寫任何檔**；寫到 `~/.trust-kit/repos/<repo 根目錄絕對路徑的 sha256 前 16 碼>/`（同樣的檔名）。環境變數 `TRUST_KIT_HOME` 可覆寫 `~/.trust-kit`（測試用）。`trust-kit init` 會把這裡的紀錄搬進 repo；repo 已採用但這裡還有紀錄時，SessionStart 會提醒跑 `init`。
 - 目標檔不在 git repo 裡、或在另一個 repo 裡 → 不提醒、不記錄、不寫檔。
 - `corrections.jsonl` 有半行或壞行時略過並計數，不中斷。
 
@@ -127,20 +127,20 @@ claude plugin install trust-kit@trust-kit
 - `remedies.<條目>.<改善方法>`：`{ "mode": "off" | "warn" | "enforce", "rule": "<規則 id>" }`；`warn`／`enforce` 必須有 `rule`，且該規則在 `.trust/rules.json` 是 `enforced`（`lessons verify` 檢查）。
 - `disabled`：不適用的條目 id。`dismissed`：使用者拒絕調嚴建議到某日（`lessons dismiss` 寫入）。
 - `recordQuote`：是否在糾正紀錄存使用者原話摘要（≤ 40 字元、先遮蔽看似憑證的字串），**預設 `false`**。
-- `local`：專案自己的條目檔（同 `lessons/` 格式）。
+- `local`：專案自己的條目檔（同 `lessons/` 格式）；repo 相對的 glob，不得是絕對路徑或含 `..`。
 - **任何一個欄位不合法，hook 就對整個檔改用預設值**（仍照常提醒；設定錯誤只在該 session 第一次有 hook 輸出時附在尾端一次，通常就是 SessionStart 那一段）；`lessons verify` 以欄位路徑報出錯誤並 exit 1。
 - 本檔一律是受保護路徑（與 `trust.config.json`、`.trust/rules.json` 相同），改動會在審查包標出。
 
 ### 子指令
 
 ```sh
-trust-kit init                                    # 採用：建立 .trust/ 與 .trust/lessons.json、.gitignore 加 .trust/.session/、搬入採用前的紀錄；可重跑
+trust-kit init                                    # 採用：建立 .trust/ 與 .trust/lessons.json、.gitignore 加 .trust/.session/、.gitattributes 加 corrections.jsonl merge=union、搬入採用前的紀錄；可重跑
 trust-kit lessons verify                          # 檢查 .trust/lessons.json（條目／方法存在；warn/enforce 指向 enforced 規則）；有問題 exit 1
 trust-kit lessons status [--json]                 # 各條目 confirmed 次數、把關者、調嚴／放寬建議、未歸類筆數
-trust-kit lessons set <條目> <方法> --mode off|warn|enforce [--rule <id>]   # 寫入後跑 verify；有問題 exit 1
-trust-kit lessons dismiss <條目> --until <YYYY-MM-DD>
+trust-kit lessons set <條目> <方法> --mode off|warn|enforce [--rule <id>]   # 先檢查條目／方法／enforced 規則，有問題 exit 1 不寫檔；寫入後跑 verify
+trust-kit lessons dismiss <條目> --until <YYYY-MM-DD>   # 條目不存在或日期不合法 exit 1 不寫檔
 trust-kit lessons check --session <id>            # 本 session 觸發的條目、warn/enforce 的通過條件、待處理建議（永遠 exit 0）
-trust-kit lessons export <id> [--out <file>] [--banned a,b] [--allow a,b]   # 專案條目輸出成通用條目；含專案字樣則 exit 1 不寫檔
+trust-kit lessons export <id> [--out <file>] [--banned a,b] [--allow a,b]   # 專案條目輸出成通用條目；含內建禁用字、repo 資料夾名、--banned 字或未知 stack key 則 exit 1 不寫檔（不檢查專案特有的 glob，輸出前自己看過）
 trust-kit corrections add --lesson <id|none> [--files a,b] [--symptom <s>] [--session <id>]
 trust-kit corrections label <id> <lesson|none> [--symptom <s>] [--dismiss]  # --dismiss 要放最後
 trust-kit candidates verify                       # 檢查 .trust/candidates/*.json（trust-kit/candidate@1）
