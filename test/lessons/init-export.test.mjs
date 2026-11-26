@@ -196,3 +196,12 @@ test('init keeps the user-level source when the target is not writable', { skip:
       assert.equal(fs.readFileSync(src, 'utf8'), `${line('c-20261120-aaaa')}\n`);
     } finally { fs.chmodSync(target, 0o644); }
   }));
+
+test('export: a non-STACKS paths key is a problem and is not exempt from the folder-name check', () => withRepo((repo) => {
+  const raw = JSON.parse(lesson('config-drift'));
+  raw.triggers.paths = { 'acme-portal': ['src/**'] };
+  writeFiles(repo, { '.trust/lessons/config-drift.json': JSON.stringify(raw, null, 2) });
+  const { problems } = exportLesson({ repoRoot: repo, id: 'config-drift' });
+  assert.ok(problems.some((p) => p.includes('contains "acme-portal"')), problems.join('\n'));
+  assert.ok(problems.some((p) => p.includes('unknown stack key acme-portal')), problems.join('\n'));
+}, undefined, 'acme-portal'));

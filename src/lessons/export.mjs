@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BANNED } from './banned.mjs';
 import { LessonError, parseLesson } from './schema.mjs';
-import { loadLessonSettings, localFiles, SETTINGS_FILE } from './settings.mjs';
+import { loadLessonSettings, localFiles, SETTINGS_FILE, STACKS } from './settings.mjs';
 
 const escapeRe = (/** @type {string} */ s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Whole-token, case-insensitive matcher: the term is bounded by start/end or a non-alphanumeric character. */
@@ -13,9 +13,10 @@ const tokenRe = (/** @type {string} */ t) => new RegExp(`(?<![A-Za-z0-9])${escap
  * Renders project lesson `id` (from the project's `local` lesson files, not the library) as a library file. Project
  * settings (path overrides, remedy modes and rules) are never part of the output. `problems` lists every output line
  * that contains a BANNED string (case-insensitive substring, checked everywhere, cannot be allowed), or the repo folder
- * name or an `extraBanned` term (case-insensitive whole token; not checked against the stack keys of `triggers.paths`;
- * a term listed in `allow` is skipped), plus a schema failure of the output. The caller must not write the file when
- * `problems` is non-empty. Throws LessonError when no project lesson has that id, or a project lesson file is invalid.
+ * name or an `extraBanned` term (case-insensitive whole token; not checked against `triggers.paths` keys that are STACKS;
+ * a term listed in `allow` is skipped), every `triggers.paths` key not in STACKS, and a schema failure of the output.
+ * The caller must not write the file when `problems` is non-empty. Throws LessonError when no project lesson has that
+ * id, or a project lesson file is invalid.
  * @param {{ repoRoot: string, id: string, extraBanned?: string[], allow?: string[] }} opts
  * @returns {{ json: string, problems: string[] }}
  */
@@ -41,18 +42,20 @@ export function exportLesson({ repoRoot, id, extraBanned = [], allow = [] }) {
     if (!banned.has(low) && !allowed.has(low) && !project.has(low)) project.set(low, t);
   }
   const projectRes = [...project.values()].map((t) => ({ t, re: tokenRe(t) }));
-  // Stack keys of triggers.paths: JSON.stringify puts them at indent 6 as `"<stack>": [`.
-  const stacks = new Set(Object.keys(lesson.triggers.paths ?? {}));
+  // Known stack keys of triggers.paths are exempt from the folder-name check: JSON.stringify puts them at indent 6 as
+  // `"<stack>": [`. Any other key is a problem (and is still checked), since the schema accepts any string there.
   const STACK_KEY = /^ {6}"([^"]*)": \[/;
+  const isStack = (/** @type {string} */ k) => STACKS.includes(/** @type {any} */ (k));
   /** @type {string[]} */
-  const problems = [];
+  const problems = Object.keys(lesson.triggers.paths ?? {}).filter((k) => !isStack(k))
+    .map((k) => `triggers.paths: unknown stack key ${k}; library lessons may only use ${STACKS.join('/')}`);
   const flag = (/** @type {number} */ i, /** @type {string} */ t) =>
     problems.push(`line ${i + 1}: contains "${t}" (project name or path); make it generic`);
   json.split('\n').forEach((line, i) => {
     const lower = line.toLowerCase();
     for (const [low, t] of banned) if (lower.includes(low)) flag(i, t);
     const key = line.match(STACK_KEY);
-    const text = key && stacks.has(key[1]) ? line.slice(key[0].length) : line;
+    const text = key && isStack(key[1]) ? line.slice(key[0].length) : line;
     for (const { t, re } of projectRes) if (re.test(text)) flag(i, t);
   });
   try { parseLesson(json, `export of ${id}`); } catch (e) { problems.push(e instanceof Error ? e.message : String(e)); }
