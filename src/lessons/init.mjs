@@ -2,14 +2,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CORRECTIONS_FILE } from './corrections.mjs';
+import { LessonError } from './schema.mjs';
 import { loadLessonSettings, SETTINGS_FILE } from './settings.mjs';
 import { ensureGitignore, userStoreDir } from './store.mjs';
 
 /**
  * Adopts `repoRoot`: creates `.trust/` and `.trust/lessons.json` (`{ version: 1, stack: <detected>, recordQuote: false }`)
  * when missing — an existing settings file is never overwritten — makes sure .gitignore ignores `.trust/.session/`, and
- * appends the user-level corrections log (written before adoption) to `.trust/corrections.jsonl` verbatim, deleting the
- * source only after the append succeeded. Safe to run again.
+ * appends the user-level corrections log (written before adoption) to `.trust/corrections.jsonl` verbatim, skipping lines
+ * already there (same `id`, or identical text for lines without one), and deletes the source only after the append
+ * succeeded. Safe to run again. Throws LessonError when `.trust` is a file or the move fails (the source is then kept).
  * @param {string} repoRoot absolute, realpath'd repo root (as resolveStore returns it)
  * @returns {{ created: string[], moved: number }} repo-relative paths created, and correction lines moved
  */
@@ -17,6 +19,9 @@ export function initProject(repoRoot) {
   /** @type {string[]} */
   const created = [];
   const dir = path.join(repoRoot, '.trust');
+  if (fs.existsSync(dir) && !fs.statSync(dir).isDirectory()) {
+    throw new LessonError('(repo)', `${dir} exists but is not a directory`, 'rename or remove that file, then run trust-kit init again', dir);
+  }
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir);
     created.push('.trust/');
@@ -31,18 +36,35 @@ export function initProject(repoRoot) {
   return { created, moved: moveCorrections(path.join(userStoreDir(repoRoot), CORRECTIONS_FILE), path.join(dir, CORRECTIONS_FILE)) };
 }
 
-/** Appends the non-empty lines of `from` to `to` (starting a fresh line if needed), then deletes `from`. @returns {number} lines moved */
+/** Identity of a log line: its `id` when it parses to an object with a string id, else its trimmed text. */
+const lineKey = (/** @type {string} */ l) => {
+  try { const o = JSON.parse(l); if (typeof o?.id === 'string') return `id:${o.id}`; } catch { /* not JSON */ }
+  return `text:${l.trim()}`;
+};
+
+/**
+ * Appends the non-empty lines of `from` that `to` does not already have (starting a fresh line if needed), then deletes
+ * `from`. A failure leaves `from` in place. @returns {number} lines appended
+ */
 function moveCorrections(/** @type {string} */ from, /** @type {string} */ to) {
   if (!fs.existsSync(from)) return 0;
-  const lines = fs.readFileSync(from, 'utf8').split('\n').filter((l) => l.trim() !== '');
-  if (lines.length > 0) {
-    let lead = '';
-    if (fs.existsSync(to)) {
-      const text = fs.readFileSync(to, 'utf8');
-      if (text !== '' && !text.endsWith('\n')) lead = '\n';
+  try {
+    const existing = fs.existsSync(to) ? fs.readFileSync(to, 'utf8') : '';
+    const have = new Set(existing.split('\n').filter((l) => l.trim() !== '').map(lineKey));
+    const lines = [];
+    for (const l of fs.readFileSync(from, 'utf8').split('\n')) {
+      if (l.trim() === '' || have.has(lineKey(l))) continue;
+      have.add(lineKey(l));
+      lines.push(l);
     }
-    fs.appendFileSync(to, `${lead}${lines.join('\n')}\n`);
+    if (lines.length > 0) {
+      const lead = existing !== '' && !existing.endsWith('\n') ? '\n' : '';
+      fs.appendFileSync(to, `${lead}${lines.join('\n')}\n`);
+    }
+    fs.rmSync(from);
+    return lines.length;
+  } catch (e) {
+    throw new LessonError('corrections', `could not move ${from} into ${to} (${e instanceof Error ? e.message : String(e)})`,
+      `make ${to} writable and run trust-kit init again; ${from} was kept`, to);
   }
-  fs.rmSync(from);
-  return lines.length;
 }

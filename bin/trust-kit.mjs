@@ -118,7 +118,7 @@ const SUBCOMMANDS = {
       + '`lessons status [--json]` lists confirmed corrections per lesson, guardian and escalation suggestions; '
       + '`lessons set <lesson> <remedy> --mode off|warn|enforce [--rule <id>]` and `lessons dismiss <lesson> --until <YYYY-MM-DD>` write the settings (set then runs verify; exit 1 on problems); '
       + '`lessons check --session <id>` lists lessons this session triggered, their warn/enforce remedies and pending suggestions (always exit 0); '
-      + '`lessons export <id> [--out <file>] [--banned a,b]` prints a project lesson as a trust-kit library file (exit 1 without writing when it names the project)',
+      + '`lessons export <id> [--out <file>] [--banned a,b] [--allow a,b]` prints a project lesson as a trust-kit library file (exit 1 without writing when it names the project; --allow exempts folder-name/--banned terms, never the built-in banned list)',
     run(flags, positional) {
       const root = typeof flags.root === 'string' ? flags.root : process.cwd();
       const [action, ...args] = positional;
@@ -204,11 +204,11 @@ const SUBCOMMANDS = {
         },
         export() {
           const [id] = args;
-          if (!id) throw new UsageError('lessons export: usage: lessons export <id> [--out <file>] [--banned a,b]', 2);
+          if (!id) throw new UsageError('lessons export: usage: lessons export <id> [--out <file>] [--banned a,b] [--allow a,b]', 2);
           const store = resolveStore(root);
           if (!store) throw new UsageError('lessons export: not inside a git repository; run it from the repo the lesson belongs to');
-          const extraBanned = typeof flags.banned === 'string' ? flags.banned.split(',').map((s) => s.trim()).filter(Boolean) : [];
-          const { json, problems } = exportLesson({ repoRoot: store.repoRoot, id, extraBanned });
+          const list = (/** @type {unknown} */ v) => (typeof v === 'string' ? v.split(',').map((s) => s.trim()).filter(Boolean) : []);
+          const { json, problems } = exportLesson({ repoRoot: store.repoRoot, id, extraBanned: list(flags.banned), allow: list(flags.allow) });
           if (problems.length > 0) {
             for (const p of problems) console.error(`✗ ${p}`);
             console.error(`lessons export: ${problems.length} problem(s); nothing written`);
