@@ -1,0 +1,255 @@
+// Project lesson settings (<repoRoot>/.trust/lessons.json): stack, path overrides, remedy modes, disabled lessons.
+import fs from 'node:fs';
+import path from 'node:path';
+import picomatch from '../../vendor/picomatch/index.js';
+import { LessonError, MODES, parseLesson } from './schema.mjs';
+import { loadLibrary, LIBRARY_DIR } from './library.mjs';
+import { loadRules, RULES_FILE } from '../rules.mjs';
+
+export const SETTINGS_FILE = '.trust/lessons.json';
+export const STACKS = /** @type {const} */ (['flutter', 'web']);
+export const DEFAULT_LOCAL = Object.freeze(['.trust/lessons/*.json']);
+
+/**
+ * @typedef {typeof STACKS[number]} Stack
+ * @typedef {{ mode: typeof MODES[number], rule?: string }} RemedySetting
+ * @typedef {{ version: 1, stack: Stack[], paths: Record<string, Partial<Record<Stack, string[]>>>,
+ *   remedies: Record<string, Record<string, RemedySetting>>, disabled: string[], dismissed: Record<string, string>,
+ *   recordQuote: boolean, local: string[], error?: string }} LessonSettings
+ *   `error` is set when the settings file exists but is invalid; the other fields are then the defaults.
+ */
+
+const KEYS = ['version', 'stack', 'paths', 'remedies', 'disabled', 'dismissed', 'recordQuote', 'local'];
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isStr = (v) => typeof v === 'string' && v.trim().length > 0;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Validates settings text; returns only the keys the file sets.
+ * @param {string} text @param {string} label @returns {Partial<LessonSettings>}
+ */
+function parsePartial(text, label) {
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch (e) {
+    throw new LessonError('(root)', `invalid JSON (${e.message})`, 'make the file valid JSON', label);
+  }
+  const fail = (field, problem, fix) => { throw new LessonError(field, problem, fix, label); };
+  const strList = (v, field) => {
+    if (!Array.isArray(v)) fail(field, 'must be an array of strings', `set "${field}" to an array of strings`);
+    v.forEach((s, i) => { if (!isStr(s)) fail(`${field}[${i}]`, 'must be a non-empty string', `make ${field}[${i}] a string`); });
+    return [...v];
+  };
+  const objOf = (v, field, each) => {
+    if (!isObj(v)) fail(field, 'must be an object', `set "${field}" to an object`);
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, each(x, `${field}.${k}`, k)]));
+  };
+  if (!isObj(raw)) fail('(root)', 'must be a JSON object', 'wrap the file in { "version": 1 }');
+  for (const k of Object.keys(raw)) {
+    if (!KEYS.includes(k)) fail(k, 'unknown key', `remove it; allowed keys: ${KEYS.join(', ')}`);
+  }
+  if (raw.version !== 1) fail('version', `unsupported value ${JSON.stringify(raw.version)}`, 'set "version": 1');
+  /** @type {Partial<LessonSettings>} */
+  const out = { version: 1 };
+  if ('stack' in raw) {
+    out.stack = strList(raw.stack, 'stack');
+    out.stack.forEach((s, i) => {
+      if (!STACKS.includes(/** @type {any} */ (s))) fail(`stack[${i}]`, `unknown stack "${s}"`, `use one of ${STACKS.join(', ')}`);
+    });
+  }
+  if ('paths' in raw) {
+    out.paths = objOf(raw.paths, 'paths', (byStack, field) => objOf(byStack, field, (globs, f, stack) => {
+      if (!STACKS.includes(/** @type {any} */ (stack))) fail(f, `unknown stack "${stack}"`, `use one of ${STACKS.join(', ')}`);
+      return strList(globs, f);
+    }));
+  }
+  if ('remedies' in raw) {
+    out.remedies = objOf(raw.remedies, 'remedies', (byRemedy, field) => objOf(byRemedy, field, (r, f) => {
+      if (!isObj(r)) fail(f, 'must be an object', `set ${f} to { "mode": "off"|"warn"|"enforce", "rule"?: "<rule id>" }`);
+      for (const k of Object.keys(r)) if (k !== 'mode' && k !== 'rule') fail(`${f}.${k}`, 'unknown key', 'allowed keys: mode, rule');
+      if (!MODES.includes(r.mode)) fail(`${f}.mode`, `must be one of ${MODES.join(', ')}`, `set "mode" to ${MODES.join(' / ')}`);
+      if ('rule' in r && !isStr(r.rule)) fail(`${f}.rule`, 'must be a non-empty string', `set "rule" to a rule id in ${RULES_FILE}`);
+      return 'rule' in r ? { mode: r.mode, rule: r.rule } : { mode: r.mode };
+    }));
+  }
+  if ('disabled' in raw) out.disabled = strList(raw.disabled, 'disabled');
+  if ('dismissed' in raw) {
+    out.dismissed = objOf(raw.dismissed, 'dismissed', (d, f) => {
+      if (typeof d !== 'string' || !DATE.test(d)) fail(f, 'must be a date YYYY-MM-DD', `set ${f} to e.g. "2026-12-31"`);
+      return d;
+    });
+  }
+  if ('recordQuote' in raw) {
+    if (typeof raw.recordQuote !== 'boolean') fail('recordQuote', 'must be true or false', 'set "recordQuote": false');
+    out.recordQuote = raw.recordQuote;
+  }
+  if ('local' in raw) out.local = strList(raw.local, 'local');
+  return out;
+}
+
+/** Settings with every field at its default and the given stack. @param {Stack[]} stack @returns {LessonSettings} */
+const defaults = (stack) => ({ version: 1, stack, paths: {}, remedies: {}, disabled: [], dismissed: {}, recordQuote: false, local: [...DEFAULT_LOCAL] });
+
+/**
+ * Parses and validates settings text; omitted fields take their defaults (`stack` defaults to []).
+ * @param {string} text @param {string} label used in error messages @returns {LessonSettings}
+ */
+export function parseLessonSettings(text, label) {
+  return { ...defaults([]), ...parsePartial(text, label) };
+}
+
+/** pubspec.yaml → flutter; package.json or *.html at the root or in public/ → web. @param {string} repoRoot @returns {Stack[]} */
+function detectStack(repoRoot) {
+  /** @type {Stack[]} */
+  const stack = [];
+  if (fs.existsSync(path.join(repoRoot, 'pubspec.yaml'))) stack.push('flutter');
+  const hasHtml = (dir) => { try { return fs.readdirSync(dir).some((f) => f.endsWith('.html')); } catch { return false; } };
+  if (fs.existsSync(path.join(repoRoot, 'package.json')) || hasHtml(repoRoot) || hasHtml(path.join(repoRoot, 'public'))) stack.push('web');
+  return stack;
+}
+
+/**
+ * Loads <repoRoot>/.trust/lessons.json. Missing file → defaults with a detected stack; a file without `stack` also
+ * gets the detected stack. An invalid file never throws: the defaults are returned with `error` set to the problem
+ * (file path, field path and fix).
+ * @param {string} repoRoot @returns {LessonSettings}
+ */
+export function loadLessonSettings(repoRoot) {
+  const file = path.join(repoRoot, SETTINGS_FILE);
+  const base = defaults(detectStack(repoRoot));
+  if (!fs.existsSync(file)) return base;
+  try {
+    return { ...base, ...parsePartial(fs.readFileSync(file, 'utf8'), file) };
+  } catch (e) {
+    return { ...base, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+const SKIP_DIRS = new Set(['.git', 'node_modules']);
+
+/** Repo-relative POSIX paths of files under `rel`, recursively. @param {string} repoRoot @param {string} rel */
+function walk(repoRoot, rel) {
+  /** @type {string[]} */
+  const out = [];
+  let entries;
+  try { entries = fs.readdirSync(path.join(repoRoot, rel), { withFileTypes: true }); } catch { return out; }
+  for (const e of entries) {
+    const child = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name)) out.push(...walk(repoRoot, child)); } else if (e.isFile()) out.push(child);
+  }
+  return out;
+}
+
+/** Project lesson files matching the `local` globs, sorted. @param {string} repoRoot @param {string[]} globs */
+function localFiles(repoRoot, globs) {
+  const files = new Set();
+  for (const glob of globs) {
+    const isMatch = picomatch(glob, { dot: true });
+    for (const f of walk(repoRoot, picomatch.scan(glob).base)) if (isMatch(f)) files.add(f);
+  }
+  return [...files].sort();
+}
+
+/**
+ * Every lesson known to the project, disabled ones included: the library plus project lessons (`local`), a project
+ * lesson replacing a library lesson with the same id. Sorted by id. Throws LessonError on an invalid or duplicate file.
+ * @param {{ repoRoot: string, settings: LessonSettings, libraryDir?: string }} opts
+ * @returns {import('./schema.mjs').Lesson[]}
+ */
+function allLessons({ repoRoot, settings, libraryDir = LIBRARY_DIR }) {
+  const byId = new Map(loadLibrary(libraryDir).map((l) => [l.id, l]));
+  /** @type {Map<string, string>} */
+  const seen = new Map();
+  for (const rel of localFiles(repoRoot, settings.local)) {
+    const lesson = parseLesson(fs.readFileSync(path.join(repoRoot, rel), 'utf8'), rel);
+    const prev = seen.get(lesson.id);
+    if (prev) throw new LessonError('id', `duplicate lesson id "${lesson.id}" (also in ${prev})`, 'give each project lesson a unique id', rel);
+    seen.set(lesson.id, rel);
+    byId.set(lesson.id, lesson);
+  }
+  return [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/**
+ * Lessons active in this project: library + project lessons (project wins on id), minus `disabled`. Sorted by id.
+ * Throws LessonError on an invalid or duplicate lesson file.
+ * @param {{ repoRoot: string, settings: LessonSettings, libraryDir?: string }} opts defaults libraryDir to LIBRARY_DIR
+ * @returns {import('./schema.mjs').Lesson[]}
+ */
+export function activeLessons(opts) {
+  const disabled = new Set(opts.settings.disabled);
+  return allLessons(opts).filter((l) => !disabled.has(l.id));
+}
+
+/**
+ * A remedy's state in this project. Unconfigured → `{ mode: 'off', configured: false }`: the project has no check
+ * for it; callers show the lesson's `defaultMode` as the suggestion.
+ * @param {LessonSettings} settings @param {string} lessonId @param {string} remedyId
+ * @returns {{ mode: typeof MODES[number], rule?: string, configured: boolean }}
+ */
+export function remedyState(settings, lessonId, remedyId) {
+  const r = settings.remedies[lessonId]?.[remedyId];
+  return r ? { ...r, configured: true } : { mode: 'off', configured: false };
+}
+
+/**
+ * Problems with the project's lesson settings, one self-contained line each (`<file>: <field>: <problem>. Fix: <fix>`);
+ * empty means ok. Checks the file parses, every referenced lesson and remedy id exists, and every warn/enforce remedy
+ * names a rule whose status is `enforced` in .trust/rules.json.
+ * @param {{ repoRoot: string, libraryDir?: string }} opts @returns {string[]}
+ */
+export function verifyLessonSettings({ repoRoot, libraryDir = LIBRARY_DIR }) {
+  const settings = loadLessonSettings(repoRoot);
+  if (settings.error) return [settings.error];
+  const label = path.join(repoRoot, SETTINGS_FILE);
+  const problem = (field, what, fix) => `${label}: ${field}: ${what}. Fix: ${fix}`;
+  let lessons;
+  try {
+    lessons = allLessons({ repoRoot, settings, libraryDir });
+  } catch (e) {
+    return [e instanceof Error ? e.message : String(e)];
+  }
+  const byId = new Map(lessons.map((l) => [l.id, l]));
+  const known = [...byId.keys()].join(', ') || '(none)';
+  const unknownLesson = (field, id) => problem(field, `unknown lesson id "${id}"`, `use one of ${known}, or remove it`);
+  /** @type {string[]} */
+  const problems = [];
+  for (const id of Object.keys(settings.paths)) if (!byId.has(id)) problems.push(unknownLesson(`paths.${id}`, id));
+  settings.disabled.forEach((id, i) => { if (!byId.has(id)) problems.push(unknownLesson(`disabled[${i}]`, id)); });
+  for (const id of Object.keys(settings.dismissed)) if (!byId.has(id)) problems.push(unknownLesson(`dismissed.${id}`, id));
+
+  /** @type {Map<string, import('../rules.mjs').Rule> | null} */
+  let rules = null;
+  let rulesError = '';
+  try { rules = new Map(loadRules(repoRoot).rules.map((r) => [r.id, r])); } catch (e) { rulesError = e instanceof Error ? e.message : String(e); }
+  for (const [lessonId, byRemedy] of Object.entries(settings.remedies)) {
+    const lesson = byId.get(lessonId);
+    if (!lesson) { problems.push(unknownLesson(`remedies.${lessonId}`, lessonId)); continue; }
+    for (const [remedyId, r] of Object.entries(byRemedy)) {
+      const field = `remedies.${lessonId}.${remedyId}`;
+      if (!lesson.remedies.some((x) => x.id === remedyId)) {
+        problems.push(problem(field, `unknown remedy id "${remedyId}" for lesson "${lessonId}"`,
+          `use one of ${lesson.remedies.map((x) => x.id).join(', ')}, or remove it`));
+        continue;
+      }
+      if (r.mode === 'off') continue;
+      if (!r.rule) {
+        problems.push(problem(field, `mode "${r.mode}" has no "rule"`,
+          `add "rule": "<id>" naming its enforced check in ${RULES_FILE}, or set "mode": "off"`));
+        continue;
+      }
+      const rule = rules?.get(r.rule);
+      if (!rules) {
+        problems.push(problem(`${field}.rule`, `cannot check rule "${r.rule}": ${rulesError}`, `fix ${RULES_FILE}`));
+      } else if (!rule) {
+        problems.push(problem(`${field}.rule`, `rule "${r.rule}" is not in ${RULES_FILE}`,
+          `register rule "${r.rule}" in ${RULES_FILE} with status "enforced", or set "mode": "off"`));
+      } else if (rule.status !== 'enforced') {
+        problems.push(problem(`${field}.rule`, `rule "${r.rule}" has status "${rule.status}", not "enforced"`,
+          `implement its check and set its status to "enforced" (see trust-kit rules verify), or set "mode": "off"`));
+      }
+    }
+  }
+  return problems;
+}

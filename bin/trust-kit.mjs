@@ -17,6 +17,8 @@ import { resolveCommit, mergeBase, defaultBranchRef } from '../src/git.mjs';
 import { displayPath } from '../src/paths.mjs';
 import { runItemGate, gateOk, EXEMPTIONS_DIR } from '../src/item-gate.mjs';
 import { ITEMS_DIR } from '../src/items.mjs';
+import { verifyLessonSettings, SETTINGS_FILE as LESSONS_FILE } from '../src/lessons/settings.mjs';
+import { LessonError } from '../src/lessons/schema.mjs';
 
 /** Thrown for bad CLI input; printed without a stack, exit 1 (or `exitCode`). */
 class UsageError extends Error {
@@ -101,6 +103,24 @@ const SUBCOMMANDS = {
       }
       if (action === 'report') { process.stdout.write(rulesReport({ repoRoot: root })); return 0; }
       throw new UsageError(`rules: ${action ? `unknown action "${action}"` : 'missing action'}; use \`rules verify\` or \`rules report\``, 2);
+    },
+  },
+  lessons: {
+    desc: `lessons library: \`lessons verify\` checks ${LESSONS_FILE} (lesson/remedy ids exist; warn/enforce remedies name an enforced rule; exit 1 on problems) (--root <dir>, default cwd)`,
+    run(flags, positional) {
+      const root = typeof flags.root === 'string' ? flags.root : process.cwd();
+      /** @type {Record<string, () => number>} */
+      const actions = {
+        verify() {
+          const problems = verifyLessonSettings({ repoRoot: root });
+          for (const p of problems) console.error(`✗ ${p}`);
+          console.error(problems.length ? `lessons verify: ${problems.length} problem(s)` : 'lessons verify: ok');
+          return problems.length ? 1 : 0;
+        },
+      };
+      const [action] = positional;
+      if (action && Object.hasOwn(actions, action)) return actions[action]();
+      throw new UsageError(`lessons: ${action ? `unknown action "${action}"` : 'missing action'}; use one of: ${Object.keys(actions).join(', ')}`, 2);
     },
   },
   protected: {
@@ -282,7 +302,7 @@ try {
   process.exitCode = await SUBCOMMANDS[sub].run(flags, positional);
 } catch (e) {
   if (e instanceof UsageError) { console.error(e.message); process.exit(e.exitCode); }
-  if (e instanceof TrustConfigError || e instanceof RulesError || e instanceof ItemError || e instanceof ApprovalError) { console.error(e.message); process.exit(1); }
+  if (e instanceof TrustConfigError || e instanceof RulesError || e instanceof LessonError || e instanceof ItemError || e instanceof ApprovalError) { console.error(e.message); process.exit(1); }
   console.error(e instanceof Error ? (e.stack ?? e.message) : String(e));
   process.exit(1);
 }
