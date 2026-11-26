@@ -27,6 +27,7 @@ import { lessonStatus, unclassifiedCount, unclassifiedHint } from '../src/lesson
 import { LessonError } from '../src/lessons/schema.mjs';
 import { initProject } from '../src/lessons/init.mjs';
 import { exportLesson } from '../src/lessons/export.mjs';
+import { candidateFiles, decideCandidate, verifyCandidates, CANDIDATES_DIR } from '../src/lessons/candidates.mjs';
 
 /** Thrown for bad CLI input; printed without a stack, exit 1 (or `exitCode`). */
 class UsageError extends Error {
@@ -223,6 +224,41 @@ const SUBCOMMANDS = {
       };
       if (action && Object.hasOwn(actions, action)) return actions[action]();
       throw new UsageError(`lessons: ${action ? `unknown action "${action}"` : 'missing action'}; use one of: ${Object.keys(actions).join(', ')}`, 2);
+    },
+  },
+  candidates: {
+    desc: `mining candidates (${CANDIDATES_DIR}/<id>.json, format trust-kit/candidate@1; --root <dir>, default cwd): \`candidates verify\` checks every candidate (format, evidence correction ids exist, matchesLesson is an active lesson; exit 1 on problems); `
+      + '`candidates decide <id> --accept|--reject [--force]` records the decision and today\'s date (--force overwrites an earlier decision)',
+    run(flags, positional) {
+      const root = typeof flags.root === 'string' ? flags.root : process.cwd();
+      const [action, ...args] = positional;
+      const repoRoot = () => resolveStore(root)?.repoRoot ?? root;
+      /** @type {Record<string, () => number>} */
+      const actions = {
+        verify() {
+          const r = repoRoot();
+          if (candidateFiles(r).length === 0) { console.error(`candidates verify: no candidates (${CANDIDATES_DIR}/)`); return 0; }
+          const problems = verifyCandidates({ repoRoot: r });
+          for (const p of problems) console.error(`✗ ${p}`);
+          console.error(problems.length ? `candidates verify: ${problems.length} problem(s)` : 'candidates verify: ok');
+          return problems.length ? 1 : 0;
+        },
+        decide() {
+          const [id] = args;
+          const usageText = 'candidates decide: usage: candidates decide <id> --accept|--reject [--force]';
+          if (!id || (flags.accept === true) === (flags.reject === true)) throw new UsageError(usageText, 2);
+          const decision = flags.accept === true ? 'accepted' : 'rejected';
+          const d = new Date();
+          const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
+          const today = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+          const next = decideCandidate(repoRoot(), id, decision, today, { force: flags.force === true });
+          console.error(`candidates decide: ${id} → ${decision} (${today})`);
+          if (next) console.error(next);
+          return 0;
+        },
+      };
+      if (action && Object.hasOwn(actions, action)) return actions[action]();
+      throw new UsageError(`candidates: ${action ? `unknown action "${action}"` : 'missing action'}; use one of: ${Object.keys(actions).join(', ')}`, 2);
     },
   },
   init: {
