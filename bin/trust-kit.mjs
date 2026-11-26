@@ -17,9 +17,13 @@ import { resolveCommit, mergeBase, defaultBranchRef } from '../src/git.mjs';
 import { displayPath } from '../src/paths.mjs';
 import { runItemGate, gateOk, EXEMPTIONS_DIR } from '../src/item-gate.mjs';
 import { ITEMS_DIR } from '../src/items.mjs';
-import { verifyLessonSettings, loadLessonSettings, activeLessons, SETTINGS_FILE as LESSONS_FILE } from '../src/lessons/settings.mjs';
-import { resolveStore } from '../src/lessons/store.mjs';
-import { appendCorrection, labelCorrection, CorrectionError } from '../src/lessons/corrections.mjs';
+import {
+  verifyLessonSettings, loadLessonSettings, activeLessons, remedyState, setRemedyMode, dismissLesson, SETTINGS_FILE as LESSONS_FILE,
+} from '../src/lessons/settings.mjs';
+import { resolveStore, readSession } from '../src/lessons/store.mjs';
+import { appendCorrection, labelCorrection, readCorrections, CorrectionError } from '../src/lessons/corrections.mjs';
+import { sessionLessons } from '../src/lessons/match.mjs';
+import { lessonStatus, unclassifiedCount, unclassifiedHint } from '../src/lessons/status.mjs';
 import { LessonError } from '../src/lessons/schema.mjs';
 
 /** Thrown for bad CLI input; printed without a stack, exit 1 (or `exitCode`). */
@@ -108,9 +112,26 @@ const SUBCOMMANDS = {
     },
   },
   lessons: {
-    desc: `lessons library: \`lessons verify\` checks ${LESSONS_FILE} (lesson/remedy ids exist; warn/enforce remedies name an enforced rule; exit 1 on problems) (--root <dir>, default cwd)`,
+    desc: `lessons library (--root <dir>, default cwd): \`lessons verify\` checks ${LESSONS_FILE} (lesson/remedy ids exist; warn/enforce remedies name an enforced rule; exit 1 on problems); `
+      + '`lessons status [--json]` lists confirmed corrections per lesson, guardian and escalation suggestions; '
+      + '`lessons set <lesson> <remedy> --mode off|warn|enforce [--rule <id>]` and `lessons dismiss <lesson> --until <YYYY-MM-DD>` write the settings (set then runs verify; exit 1 on problems); '
+      + '`lessons check --session <id>` lists lessons this session triggered, their warn/enforce remedies and pending suggestions (always exit 0)',
     run(flags, positional) {
       const root = typeof flags.root === 'string' ? flags.root : process.cwd();
+      const [action, ...args] = positional;
+      const repoRoot = () => resolveStore(root)?.repoRoot ?? root;
+      /** Lessons, settings, status and the corrections read, for the repo containing `root`. */
+      const load = () => {
+        const store = resolveStore(root);
+        if (!store) throw new UsageError(`lessons ${action}: not inside a git repository; run it from the repo the lessons belong to`);
+        const settings = loadLessonSettings(store.repoRoot);
+        if (settings.error) console.error(`lessons ${action}: settings invalid, using defaults: ${settings.error}`);
+        const lessons = activeLessons({ repoRoot: store.repoRoot, settings });
+        const { items, skipped } = readCorrections(store);
+        if (skipped > 0) console.error(`lessons ${action}: skipped ${skipped} malformed line(s) in the corrections log`);
+        return { store, settings, lessons, corrections: items, status: lessonStatus({ lessons, settings, corrections: items, now: new Date() }) };
+      };
+      const suggestionText = (/** @type {{ remedy: string, to: string }[]} */ s) => s.map((x) => `${x.remedy} → ${x.to}`).join('、');
       /** @type {Record<string, () => number>} */
       const actions = {
         verify() {
@@ -119,8 +140,66 @@ const SUBCOMMANDS = {
           console.error(problems.length ? `lessons verify: ${problems.length} problem(s)` : 'lessons verify: ok');
           return problems.length ? 1 : 0;
         },
+        status() {
+          const { settings, lessons, corrections, status } = load();
+          if (flags.json === true) { console.log(JSON.stringify(status, null, 2)); return 0; }
+          const lines = [];
+          for (const [i, s] of status.entries()) {
+            const lesson = lessons[i];
+            const remedies = lesson.remedies.map((r) => `${r.id} ${remedyState(settings, lesson.id, r.id).mode}`).join(', ');
+            lines.push(`${s.id}（${s.title}）：近 ${lesson.escalation.windowDays} 天 ${s.confirmedInWindow} 次${s.recentError ? '（近期出錯）' : ''}；把關 ${s.guardian}；${remedies}`);
+            if (s.suggestions.length > 0) lines.push(`  建議：${suggestionText(s.suggestions)}（同意後執行 trust-kit lessons set；拒絕則 trust-kit lessons dismiss）`);
+            if (s.relaxable) lines.push('  可考慮放寬（90 天內無 confirmed 糾正）');
+          }
+          const n = unclassifiedCount(corrections);
+          if (n >= 2) lines.push(unclassifiedHint(n));
+          console.log(lines.join('\n'));
+          return 0;
+        },
+        set() {
+          const [lessonId, remedyId] = args;
+          if (!lessonId || !remedyId) throw new UsageError('lessons set: usage: lessons set <lesson> <remedy> --mode off|warn|enforce [--rule <id>]', 2);
+          if (typeof flags.mode !== 'string') throw new UsageError('lessons set: missing --mode off|warn|enforce', 2);
+          const r = repoRoot();
+          setRemedyMode(r, lessonId, remedyId, flags.mode, typeof flags.rule === 'string' ? flags.rule : undefined);
+          console.error(`lessons set: ${lessonId} ${remedyId} → ${flags.mode} (${LESSONS_FILE})`);
+          const problems = verifyLessonSettings({ repoRoot: r });
+          for (const p of problems) console.error(`✗ ${p}`);
+          return problems.length ? 1 : 0;
+        },
+        dismiss() {
+          const [lessonId] = args;
+          if (!lessonId) throw new UsageError('lessons dismiss: usage: lessons dismiss <lesson> --until <YYYY-MM-DD>', 2);
+          if (typeof flags.until !== 'string') throw new UsageError('lessons dismiss: missing --until <YYYY-MM-DD>', 2);
+          dismissLesson(repoRoot(), lessonId, flags.until);
+          console.error(`lessons dismiss: ${lessonId} suggestions paused until ${flags.until} (${LESSONS_FILE})`);
+          return 0;
+        },
+        check() {
+          try {
+            if (typeof flags.session !== 'string') throw new Error('missing --session <id>');
+            const { store, settings, lessons, status } = load();
+            const state = readSession(store, flags.session);
+            const hit = sessionLessons({ lessons, settings, state });
+            if (hit.length === 0) { console.log('lessons check: this session triggered no lessons'); return 0; }
+            const lines = [];
+            for (const lesson of hit) {
+              lines.push(`${lesson.id}（${lesson.title}）`);
+              for (const r of lesson.remedies) {
+                const st = remedyState(settings, lesson.id, r.id);
+                if (st.mode === 'warn' || st.mode === 'enforce') lines.push(`  - ${r.id}（${st.mode}${st.rule ? `，${st.rule}` : ''}）：${r.condition}`);
+              }
+              if (!lesson.remedies.some((r) => remedyState(settings, lesson.id, r.id).mode !== 'off')) lines.push('  - （本專案尚未啟用此條目的檢查）');
+              const s = status.find((x) => x.id === lesson.id);
+              if (s && s.suggestions.length > 0) lines.push(`  待處理建議：${suggestionText(s.suggestions)}（詳見 trust-kit lessons status）`);
+            }
+            console.log(lines.join('\n'));
+          } catch (e) {
+            console.error(`lessons check: ${e instanceof Error ? e.message : String(e)}`);
+          }
+          return 0;
+        },
       };
-      const [action] = positional;
       if (action && Object.hasOwn(actions, action)) return actions[action]();
       throw new UsageError(`lessons: ${action ? `unknown action "${action}"` : 'missing action'}; use one of: ${Object.keys(actions).join(', ')}`, 2);
     },

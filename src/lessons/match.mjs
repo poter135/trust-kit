@@ -132,3 +132,16 @@ export function reminderText({ lesson, settings, recentCount, settingsError }) {
   if (settingsError) lines.push(`經驗庫設定檔有錯，已改用預設值：${settingsError}`);
   return lines.join('\n');
 }
+
+/**
+ * Lessons triggered at any point in a session, in input order: a touched path matches (`paths`), a recorded command
+ * matches (`commands`), or the session wrote anything (`sessionStart`).
+ * @param {{ lessons: Lesson[], settings: LessonSettings, state: import('./store.mjs').SessionState }} opts
+ * @returns {Lesson[]}
+ */
+export function sessionLessons({ lessons, settings, state }) {
+  const hit = (/** @type {Lesson} */ l, /** @type {TriggerEvent} */ event) => triggeredLessons({ lessons: [l], settings, event }).length > 0;
+  return lessons.filter((l) => (l.triggers.sessionStart === true && state.wrote)
+    || state.touched.some((relPath) => hit(l, { kind: 'edit', relPath }))
+    || state.commands.some((command) => hit(l, { kind: 'command', command })));
+}

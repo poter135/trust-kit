@@ -253,3 +253,63 @@ export function verifyLessonSettings({ repoRoot, libraryDir = LIBRARY_DIR }) {
   }
   return problems;
 }
+
+/**
+ * Applies `edit` to the raw settings object and writes it back (2-space indent, other fields kept). Refuses in a repo
+ * that has not adopted trust-kit (no trust.config.json and no .trust/) and when the existing file is invalid.
+ * @param {string} repoRoot @param {(raw: Record<string, any>) => void} edit
+ */
+function writeSettings(repoRoot, edit) {
+  const file = path.join(repoRoot, SETTINGS_FILE);
+  if (!fs.existsSync(path.join(repoRoot, 'trust.config.json')) && !fs.existsSync(path.join(repoRoot, '.trust'))) {
+    throw new LessonError('(repo)', `${repoRoot} has not adopted trust-kit (no trust.config.json and no .trust/)`,
+      'run `trust-kit init` first, then retry', file);
+  }
+  /** @type {Record<string, any>} */
+  let raw = { version: 1 };
+  if (fs.existsSync(file)) {
+    const text = fs.readFileSync(file, 'utf8');
+    parsePartial(text, file);
+    raw = JSON.parse(text);
+  }
+  edit(raw);
+  parsePartial(JSON.stringify(raw), file);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(raw, null, 2)}\n`);
+}
+
+/**
+ * Sets one remedy's mode (and rule, when given; an existing rule is kept otherwise) in .trust/lessons.json, creating
+ * the file when missing. Does not check that the lesson, remedy or rule exist: run verifyLessonSettings afterwards.
+ * Throws LessonError for an invalid mode, an invalid existing file or a non-adopted repo.
+ * @param {string} repoRoot @param {string} lessonId @param {string} remedyId @param {string} mode @param {string} [rule]
+ */
+export function setRemedyMode(repoRoot, lessonId, remedyId, mode, rule) {
+  if (!MODES.includes(/** @type {any} */ (mode))) {
+    throw new LessonError(`remedies.${lessonId}.${remedyId}.mode`, `unknown mode "${mode}"`, `use one of ${MODES.join(', ')}`,
+      path.join(repoRoot, SETTINGS_FILE));
+  }
+  writeSettings(repoRoot, (raw) => {
+    if (!isObj(raw.remedies)) raw.remedies = {};
+    if (!isObj(raw.remedies[lessonId])) raw.remedies[lessonId] = {};
+    const prev = raw.remedies[lessonId][remedyId];
+    const keep = rule ?? (isObj(prev) ? prev.rule : undefined);
+    raw.remedies[lessonId][remedyId] = keep === undefined ? { mode } : { mode, rule: keep };
+  });
+}
+
+/**
+ * Records that the user declined a lesson's suggestions until `until` (YYYY-MM-DD) in .trust/lessons.json, creating
+ * the file when missing. Throws LessonError for a malformed date, an invalid existing file or a non-adopted repo.
+ * @param {string} repoRoot @param {string} lessonId @param {string} until
+ */
+export function dismissLesson(repoRoot, lessonId, until) {
+  if (!DATE.test(until)) {
+    throw new LessonError(`dismissed.${lessonId}`, `"${until}" is not a date`, 'pass --until YYYY-MM-DD, e.g. 2026-12-31',
+      path.join(repoRoot, SETTINGS_FILE));
+  }
+  writeSettings(repoRoot, (raw) => {
+    if (!isObj(raw.dismissed)) raw.dismissed = {};
+    raw.dismissed[lessonId] = until;
+  });
+}

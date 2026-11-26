@@ -3,7 +3,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { triggeredLessons } from './match.mjs';
+import { sessionLessons } from './match.mjs';
 
 /**
  * @typedef {import('./schema.mjs').Lesson} Lesson
@@ -40,12 +40,8 @@ const fileOf = (store) => path.join(store.dir, CORRECTIONS_FILE);
 export function detectCorrection({ prompt, lessons, settings, state }) {
   const text = String(prompt ?? '').toLowerCase();
   const worded = lessons.filter((l) => l.triggers.correctionWords.some((w) => text.includes(w.toLowerCase())));
-  const triggered = (/** @type {Lesson} */ l, /** @type {import('./match.mjs').TriggerEvent} */ event) =>
-    triggeredLessons({ lessons: [l], settings, event }).length > 0;
-  const hit = worded.filter((l) =>
-    (l.triggers.sessionStart === true && state.wrote)
-    || state.touched.some((relPath) => triggered(l, { kind: 'edit', relPath }))
-    || state.commands.some((command) => triggered(l, { kind: 'command', command })));
+  const triggered = new Set(sessionLessons({ lessons: worded, settings, state }).map((l) => l.id));
+  const hit = worded.filter((l) => triggered.has(l.id));
   return { lessons: hit.map((l) => l.id), unmatched: worded.length > 0 && hit.length === 0 };
 }
 
