@@ -55,11 +55,13 @@ trust-kit/
     unverified-done.json
     stale-main.json
     stale-facts.json
-  plugin/                     Claude Code plugin（hooks＋skill）
-    .claude-plugin/plugin.json
-    hooks/hooks.json
-    hooks/*.mjs               呼叫 src/lessons/*.mjs
-    skills/trust-lessons/SKILL.md
+  .claude-plugin/             Claude Code plugin 以 repo 根目錄為 plugin 根（實作計畫決定，
+    plugin.json               因此 bin/、src/ 直接隨 plugin 安裝）
+    marketplace.json
+  hooks/hooks.json
+  hooks/lessons-hook.mjs      呼叫 src/lessons/*.mjs
+  skills/trust-lessons/SKILL.md
+  vendor/picomatch/           取代 npm 依賴，git tag 安裝即可運作
   src/lessons/                載入、比對、紀錄、統計、建議
   bin/trust-kit.mjs           新增 lessons 子指令
 專案端：
