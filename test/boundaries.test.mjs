@@ -76,3 +76,24 @@ test('checker reports adapter imports and project strings with file and line', (
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+/** @param {string} root repo root; lists bare (npm) import specifiers in src/, bin/, hooks/ */
+export function findBareImports(root) {
+  const files = ['src', 'bin', 'hooks'].flatMap((d) => walk(path.join(root, d))).filter((f) => f.endsWith('.mjs'));
+  const out = [];
+  for (const file of files) {
+    const text = fs.readFileSync(file, 'utf8');
+    for (const m of text.matchAll(IMPORT_RE)) {
+      const spec = m[1];
+      if (spec.startsWith('node:') || spec.startsWith('.')) continue;
+      const lineNo = text.slice(0, m.index).split('\n').length;
+      out.push(`${path.relative(root, file)}:${lineNo}: ${spec}`);
+    }
+  }
+  return out;
+}
+
+test('src imports no bare npm packages', () => {
+  const v = findBareImports(repoRoot);
+  assert.deepEqual(v, [], v.join('\n'));
+});

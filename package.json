@@ -13,8 +13,5 @@
     "test": "node --test \"test/**/*.test.mjs\""
   },
   "license": "UNLICENSED",
-  "private": true,
-  "dependencies": {
-    "picomatch": "^4.0.7"
-  }
+  "private": true
 }
