@@ -20,19 +20,47 @@ export function toRelPosix(repoRoot, absPath) {
 }
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+/;
-const GIT_C = /^git\s+-C\s+(?:"[^"]*"|'[^']*'|\S+)(?=\s|$)/;
+const SUDO = /^sudo\s+/;
+const GIT_OPTION = /^git\s+(?:-[Cc]\s+(?:"[^"]*"|'[^']*'|\S+)|--no-pager)(?=\s|$)/;
 
 /**
- * Splits a shell command into segments on `&&`, `||`, `;`, `|` and newlines. Each segment is trimmed, loses leading
- * `NAME=value` assignments, and has `git -C <path>` normalised to `git`. Empty segments are dropped. Quoting is not
- * parsed, so a separator inside quotes also splits (this can only add segments, never hide a command).
+ * Splits on `&&`, `||`, `;`, `|` and newlines outside single or double quotes (a backslash escapes the next character
+ * outside single quotes, so `\"` inside double quotes does not close them). Returns the raw pieces.
+ * @param {string} command @returns {string[]}
+ */
+function splitOutsideQuotes(command) {
+  /** @type {string[]} */
+  const out = [];
+  let cur = '';
+  /** @type {'' | '"' | "'"} */
+  let quote = '';
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (quote !== "'" && c === '\\' && i + 1 < command.length) { cur += c + command[++i]; continue; }
+    if (quote) { if (c === quote) quote = ''; cur += c; continue; }
+    if (c === '"' || c === "'") { quote = c; cur += c; continue; }
+    const two = command.slice(i, i + 2);
+    if (two === '&&' || two === '||') { out.push(cur); cur = ''; i++; continue; }
+    if (c === ';' || c === '|' || c === '\n') { out.push(cur); cur = ''; continue; }
+    cur += c;
+  }
+  out.push(cur);
+  return out;
+}
+
+/**
+ * Splits a shell command into segments on `&&`, `||`, `;`, `|` and newlines outside quotes. Each segment is trimmed,
+ * loses leading `NAME=value` assignments and `sudo`, and has git global options (`-C <path>`, `-c <k=v>`,
+ * `--no-pager`) removed so it reads `git <subcommand> …`. Empty segments are dropped.
  * @param {string} command @returns {string[]}
  */
 export function splitCommand(command) {
-  return command.split(/&&|\|\||[;|\n]/).map((raw) => {
+  return splitOutsideQuotes(command).map((raw) => {
     let seg = raw.trim();
-    while (ASSIGNMENT.test(seg)) seg = seg.replace(ASSIGNMENT, '');
-    while (GIT_C.test(seg)) seg = seg.replace(GIT_C, 'git');
+    for (let prev = ''; prev !== seg;) {
+      prev = seg;
+      seg = seg.replace(ASSIGNMENT, '').replace(SUDO, '').replace(GIT_OPTION, 'git');
+    }
     return seg;
   }).filter((s) => s.length > 0);
 }

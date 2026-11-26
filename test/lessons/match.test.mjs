@@ -96,3 +96,21 @@ test('reminder appends a settings error line', () => {
   assert.equal(lines.at(-2), '近 30 天此類糾正：0 次');
   assert.ok(lines.at(-1).includes('bad JSON'));
 });
+
+test('separators inside quotes do not split, so read-only commands trigger nothing', () => {
+  assert.deepEqual(cmd('grep -E "deploy|upload" docs/'), []);
+  assert.deepEqual(cmd('rg "a|publish" src'), []);
+  assert.deepEqual(cmd('git commit -m "fix; deploy later"'), []);
+  assert.deepEqual(cmd("grep 'x && deploy' a.txt"), []);
+  assert.deepEqual(splitCommand('git commit -m "a; b" && git push'), ['git commit -m "a; b"', 'git push']);
+  assert.deepEqual(splitCommand('echo "say \\"a;b\\"" ; ls'), ['echo "say \\"a;b\\""', 'ls']);
+});
+
+test('git -c, git --no-pager and sudo are normalised', () => {
+  assert.deepEqual(splitCommand('git -c x=y push'), ['git push']);
+  assert.deepEqual(splitCommand('git --no-pager -C /r push'), ['git push']);
+  assert.deepEqual(splitCommand('sudo git push'), ['git push']);
+  for (const c of ['git -c x=y push', 'git --no-pager push', 'sudo git push']) {
+    assert.deepEqual(cmd(c), ['stale-main', 'unverified-done'], c);
+  }
+});
