@@ -86,7 +86,7 @@ trust-kit/
       "flutter": ["lib/**/*.dart", "!lib/**/*.g.dart", "!lib/**/*.freezed.dart", "!lib/l10n/generated/**"],
       "web": ["**/*.css", "**/*.scss", "**/*.html", "**/*.jsx", "**/*.tsx", "**/*.vue", "**/*.svelte", "public/**"]
     },
-    "correctionWords": ["改壞", "又壞", "跑版", "壞掉", "跟之前不一樣", "不像", "溢出", "看不到", "按不到"]
+    "correctionWords": ["改壞", "又壞", "跑版", "壞掉", "跟之前不一樣", "不像", "溢出", "看不到", "按不到", "broke the layout", "regressed", "overflow", "looks different"]
   },
   "symptoms": [
     "新畫面不沿用既有 token／元件，風格跟其他頁不一樣",
@@ -99,7 +99,7 @@ trust-kit/
       "condition": "push 或部署前，.trust/receipts/<HEAD 完整 sha>.json 存在；專案每個語系至少 1 張截圖，檔案存在且 sha256 相符；commit 欄位等於 HEAD。任一缺少即不通過。",
       "setup": "接在 pre-push 與部署腳本前；格式參考 trust-kit screens collect" },
     { "id": "style-token-ratchet", "strength": "machine", "supervision": "machine", "defaultMode": "warn",
-      "condition": "改動檔中寫死的色碼（hex、Color(0x…)）與字面字型的數量，每檔不得超過基準檔；基準只能往下修。",
+      "condition": "改動檔中寫死的色碼（hex、Color(0x…)）與字面字型的數量，每檔不得超過基準檔；基準只能往下修；超過即不通過。",
       "setup": "首次執行以專案現況產生基準檔" },
     { "id": "layout-matrix", "strength": "machine", "supervision": "machine", "defaultMode": "off",
       "condition": "列為關鍵的頁面 × 專案所有語系 × 字級 1.3 與 2.0 倍 × 寬 320px，任一組合出現溢出（Flutter RenderFlex overflow／網頁 scrollWidth > clientWidth）即失敗。",
@@ -115,7 +115,7 @@ trust-kit/
     "suggest": [
       { "remedy": "screenshot-receipt", "to": "enforce" },
       { "remedy": "layout-matrix", "to": "warn", "ifSymptom": "溢出" },
-      { "remedy": "snapshot-compare", "to": "warn", "ifSymptom": "原本好的畫面被弄壞" }
+      { "remedy": "snapshot-compare", "to": "warn", "ifSymptom": "原本好的" }
     ] }
 }
 ```
@@ -188,7 +188,8 @@ plugin 裝在使用者層級，會進到任何 repo，所以寫檔分兩種：
   交付前你要做到：…（mode 為 warn/enforce 的 condition，以及 supervision 為 reviewer/human 的項目）
   近 30 天此類糾正：1 次
   ```
-- 每個 session、每個條目只提醒一次（狀態記在 `.trust/.session/<session_id>.json`）。同時記下本 session 改過的檔（PostToolUse 也記）。
+- 每個 session、每個條目、每種觸發（`paths`／`commands`／`sessionStart`）只提醒一次（狀態記在 `.trust/.session/<session_id>.json`；2026-11-27 實作審查後決定，讓 stale-main 的開工提醒不會吃掉 push 前的提醒）。
+- `commands` 比對前先把指令依 `&&`、`||`、`;`、`|`、換行切段，每段去掉開頭的 `VAR=值` 指派，並把 `git -C <路徑>` 視為 `git`；正規表示式對每一段分別比對（因此 `cd x && git push` 也會觸發）。同時記下本 session 改過的檔（PostToolUse 也記）。
 - 目標檔所在 repo 沒有 git 時不提醒（不是專案）。
 
 ### 8.2 收尾提醒（skill `trust-lessons`）

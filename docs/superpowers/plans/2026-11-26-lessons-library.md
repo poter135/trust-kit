@@ -20,7 +20,7 @@
 - 未採用 trust-kit 的 repo（根目錄沒有 `trust.config.json` 也沒有 `.trust/`）裡不得寫任何檔；改寫 `~/.trust-kit/repos/<sha256(repo 根目錄絕對路徑) 前 16 碼>/`（測試以環境變數 `TRUST_KIT_HOME` 覆寫 `~/.trust-kit`）。
 - `recordQuote` 預設 `false`；開啟時摘要 ≤ 40 字元，寫入前遮蔽憑證樣式字串。
 - 門檻常數：`windowDays` 預設 30、`threshold` 預設 2、放寬觀察期 90 天（條目可覆寫前兩者）。
-- 每個 session、每個條目最多提醒一次。
+- 每個 session、每個條目、每種觸發種類（edit／command／sessionStart）最多提醒一次（spec §8.1，Ruling 5）。
 - trust-kit 是公開 repo：**push、開 PR、打 tag 前取得使用者同意**。
 - trust-kit 不依賴 pstack 也要完整運作；不 vendored pstack，不推薦 `michael-denyer/pstack-claude`。
 - 版本升為 `0.6.0`。
@@ -170,7 +170,7 @@
 - Consumes: `Lesson`、`LessonSettings`、`remedyState`（Task 2、3）
 - Produces:
   - `type TriggerEvent = { kind: 'edit', relPath: string } | { kind: 'command', command: string } | { kind: 'sessionStart' }`
-  - `triggeredLessons({ lessons, settings, event }): Lesson[]`：`edit` 用 `paths[stack]` 合併 `settings.paths` 覆寫，`!` 開頭為排除，picomatch `{ dot: true }`；`command` 對 `commands` 正規表示式 `test`；`sessionStart` 看 `triggers.sessionStart`。
+  - `triggeredLessons({ lessons, settings, event }): Lesson[]`：`edit` 用 `paths[stack]` 合併 `settings.paths` 覆寫，`!` 開頭為排除，picomatch `{ dot: true }`；`command` 先用 `splitCommand(command): string[]` 切段（依 `&&`、`||`、`;`、`|`、換行；每段 trim、去掉開頭 `NAME=value` 指派、`git -C <path>` 正規化為 `git`；`cd` 段保留但通常不會匹配），任一段符合任一 `commands` 正規表示式即觸發；`sessionStart` 看 `triggers.sessionStart`。
   - `reminderText({ lesson, settings, recentCount, settingsError? }): string`：格式照 spec §8.1（第一行 `[trust-kit 經驗庫] <title>（<id>）`；列 symptoms；每個 remedy 一行 `<id> <mode 或「未設定（建議 <defaultMode>）」>（<rule>）`；「交付前你要做到」列 mode 為 warn/enforce 的 condition，以及 supervision 為 reviewer/human 的 remedy；最後 `近 <windowDays> 天此類糾正：<n> 次`；`settingsError` 存在時再加一行）。
   - `toRelPosix(repoRoot, absPath): string | null`（repo 外回 `null`）
 
@@ -180,6 +180,8 @@
   - `generated dart file is excluded`：`lib/a.g.dart` 不觸發。
   - `settings.paths override adds a project path`。
   - `git push triggers unverified-done and stale-main`；`git status` 不觸發。
+  - `compound commands are split`：`cd /repo && git push` 與 `FOO=1 git -C /repo push origin x` 觸發 unverified-done；`grep -rn deploy docs/` 與 `cat docs/deploy.md` 不觸發。
+  - `splitCommand` 單元測試：`a && b; c | d` → 四段。
   - `sessionStart triggers stale-main only`。
   - `path with CJK and spaces matches`：`public/主動邀約 x/頁.html` 觸發（Review Focus 5）。
   - `toRelPosix returns null outside repo`。
@@ -262,7 +264,7 @@
 - Produces: `node hooks/lessons-hook.mjs <SessionStart|PreToolUse|PostToolUse|UserPromptSubmit>`，stdin 為 Claude Code hook JSON（`session_id`、`cwd`、`tool_name`、`tool_input.file_path|notebook_path|command`、`prompt`），需要注入時 stdout 印 `{"hookSpecificOutput":{"hookEventName":<event>,"additionalContext":<text>}}`，一律 exit 0。
 
 行為（細節照 spec §8.0–8.4）：
-- `PreToolUse`：Edit／Write／MultiEdit／NotebookEdit 取檔案路徑 → `edit` 事件；Bash 取 `command` → `command` 事件；觸發且未提醒過 → 注入 `reminderText`（多條串接），記入 `reminded`；Bash 符合時記入 `commands`。
+- `PreToolUse`：Edit／Write／MultiEdit／NotebookEdit 取檔案路徑 → `edit` 事件；Bash 取 `command` → `command` 事件；觸發且 `<lessonId>:<kind>` 未提醒過 → 注入 `reminderText`（多條串接），記入 `reminded`（元素格式 `<lessonId>:<edit|command|sessionStart>`）；Bash 符合時記入 `commands`。
 - `PostToolUse`：Edit 類把 relPath 加入 `touched`、設 `wrote = true`；adopted 時首次寫入呼叫 `ensureGitignore`。
 - `UserPromptSubmit`：`detectCorrection` 成立 → 每個條目 `appendCorrection`（unconfirmed；`unmatched` 時 lesson null），注入「剛記錄了 <id>（<lesson>），請跟使用者確認分類後執行 `trust-kit corrections label …`」，指令以 `node "${CLAUDE_PLUGIN_ROOT}/bin/trust-kit.mjs"` 形式寫出。
 - `SessionStart`：`sessionStart` 條目提醒；`lessonStatus` 有建議時加一行（spec §8.4 範例格式）；`unclassifiedCount ≥ 2` 時加 §8.7 退路那一行。
