@@ -64,7 +64,7 @@
   - `parseLesson(text: string, label: string): Lesson`
   - `type Lesson = { version: 1, id, title, when, triggers: { paths?: Record<string,string[]>, commands?: string[], sessionStart?: boolean, correctionWords: string[] }, symptoms: string[], remedies: Remedy[], escalation: { windowDays: number, threshold: number, suggest: {remedy, to: 'warn'|'enforce', ifSymptom?: string}[] } }`
   - `type Remedy = { id, strength: LAYERS[number], supervision: 'machine'|'reviewer'|'human', defaultMode: 'off'|'warn'|'enforce', condition: string, setup: string }`
-  - `loadLibrary(dir: string): Lesson[]`（讀 `<dir>/*.json`，依 id 排序；id 重複丟 `LessonError`）
+  - `loadLibrary(dir: string): Lesson[]`（讀 `<dir>/*.json`，依 id 排序；id 重複丟 `LessonError`；目錄不存在回 `[]`）
   - `LIBRARY_DIR`：trust-kit 根目錄下 `lessons/` 的絕對路徑（由 `import.meta.url` 推得）
 
 - [ ] **Step 1: 建 stub**（兩檔，匯出上述名稱，函式丟 `not implemented`）。
@@ -195,10 +195,10 @@
 - Test: `test/lessons/corrections.test.mjs`
 
 **Interfaces:**
-- Consumes: `resolveStore`、`SessionState`（Task 5）；`triggeredLessons` 不需要（偵測只看 session 狀態）
+- Consumes: `resolveStore`、`SessionState`（Task 5）；`triggeredLessons`（Task 6，用來判斷 `state.touched` 的檔是否符合條目路徑）
 - Produces:
   - `type Correction = { v: 1, id: string, at: string, sessionId: string, lesson: string|null, status: 'unconfirmed'|'confirmed'|'dismissed', files: string[], symptom: string|null, quote?: string }`；id 格式 `c-YYYYMMDD-<4 hex>`；`at` 為含時區的 ISO 字串。
-  - `detectCorrection({ prompt, lessons, state }): { lessons: string[], unmatched: boolean }`：某條目 `correctionWords` 任一出現在 prompt（不分大小寫）**且**該條目本 session 已觸發（`paths` 條目看 `state.touched` 是否有符合的檔；`commands` 條目看 `state.commands`；`sessionStart` 條目看 `state.wrote`）→ 列入；有字出現但沒有任何條目成立 → `unmatched: true`。
+  - `detectCorrection({ prompt, lessons, settings, state }): { lessons: string[], unmatched: boolean }`：某條目 `correctionWords` 任一出現在 prompt（不分大小寫）**且**該條目本 session 已觸發（`paths` 條目看 `state.touched` 是否有符合的檔；`commands` 條目看 `state.commands`；`sessionStart` 條目看 `state.wrote`）→ 列入；有字出現但沒有任何條目成立 → `unmatched: true`。
   - `appendCorrection(store, partial, { recordQuote: boolean, prompt?: string }): Correction`（`fs.appendFileSync` 單次寫一整行；`recordQuote` 為 false 時不寫 `quote`，true 時由 `prompt`；`redactSecrets` 後截到 40 字元）
   - `labelCorrection(store, id, { lesson, status, symptom? }): void`（追加 `{"v":1,"ref":id,"status":…,"lesson":…,"symptom":…}`；id 不存在丟錯）
   - `readCorrections(store): { items: Correction[], skipped: number }`（合併 ref 列；壞行計入 `skipped`）
@@ -292,7 +292,7 @@
 - Test: `test/lessons/init-export.test.mjs`
 
 **Interfaces:**
-- Consumes: `resolveStore`、`readCorrections`（Task 5、7）；`parseLesson`（Task 2）；`BANNED`（從 `test/boundaries.test.mjs` 搬到 `src/lessons/banned.mjs` 匯出，boundaries 測試改從該檔 import）
+- Consumes: `resolveStore`、`readCorrections`（Task 5、7）；`parseLesson`（Task 2）；`BANNED`（從 `test/boundaries.test.mjs` 搬到 `src/lessons/banned.mjs` 匯出，boundaries 測試改從該檔 import；boundaries 的字串掃描略過 `src/lessons/banned.mjs` 這一個檔，import 規則照舊）
 - Produces:
   - `initProject(repoRoot): { created: string[], moved: number }`：建立 `.trust/`、`.trust/lessons.json`（`{ version: 1, stack: <偵測值>, recordQuote: false }`）；把 `~/.trust-kit/repos/<sha16>/corrections.jsonl` 內容追加到 `.trust/corrections.jsonl` 後刪除來源檔；已 adopted 再執行只回報不覆寫。
   - `exportLesson({ repoRoot, id, extraBanned?: string[] }): { json: string, problems: string[] }`：讀專案條目，移除專案路徑覆寫（`settings.paths` 不帶出），檢查 `BANNED`＋repo 根目錄資料夾名稱＋`extraBanned`；`parseLesson` 驗證。
