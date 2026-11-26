@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "id": "stale-main",
+  "title": "開工沒同步、收尾沒合回",
+  "when": "開工時，以及 push、合併 PR 前",
+  "triggers": {
+    "sessionStart": true,
+    "commands": ["^git push\\b", "^gh pr merge\\b", "^git merge\\b"],
+    "correctionWords": ["沒同步", "沒 pull", "沒拉最新", "最新的嗎", "沒合回", "合回去了嗎", "not merged", "not synced", "pull first", "behind main"]
+  },
+  "symptoms": [
+    "沒拉最新的預設分支就開工或做分析，結論建立在舊程式碼上",
+    "收尾時改動還留在功能分支，沒合回預設分支",
+    "先合併才跑端到端驗證，順序顛倒",
+    "已清掉的問題在合併舊分支後又回來"
+  ],
+  "remedies": [
+    { "id": "behind-warning", "strength": "structure", "supervision": "machine", "defaultMode": "warn",
+      "condition": "session 開始時 git fetch 後，HEAD 落後 origin 預設分支 1 個以上 commit 即警告並列出落後 commit 數；fetch 失敗也警告，不得靜默略過。",
+      "setup": "接在 SessionStart hook；離線時只印 fetch 失敗" },
+    { "id": "merged-check", "strength": "structure", "supervision": "machine", "defaultMode": "warn",
+      "condition": "收尾時對本 session 動過的每個分支跑 git merge-base --is-ancestor <分支> origin/<預設分支>；未合入且沒有寫下刻意不合的理由即不通過。",
+      "setup": "收尾腳本列出本 session 動過的分支；不合的理由寫在交接紀錄或項目檔" },
+    { "id": "receipt-before-merge", "strength": "structure", "supervision": "machine", "defaultMode": "off",
+      "condition": "合併到預設分支前，被合併的 commit 已有證據收據且含端到端測試結果；沒有即不通過。",
+      "setup": "與 unverified-done 的 evidence-receipt 共用收據格式，接在合併腳本或 pre-push" },
+    { "id": "analysis-commit", "strength": "prose", "supervision": "reviewer", "defaultMode": "off",
+      "condition": "審計、分析或建議類報告開頭寫明分析的 commit sha；缺少，或該 sha 不是當時 origin 預設分支的最新 commit，即警告。",
+      "setup": "報告範本加「分析的 commit」欄位" }
+  ],
+  "escalation": { "windowDays": 30, "threshold": 2,
+    "suggest": [
+      { "remedy": "merged-check", "to": "enforce" },
+      { "remedy": "receipt-before-merge", "to": "warn", "ifSymptom": "E2E" },
+      { "remedy": "analysis-commit", "to": "warn", "ifSymptom": "分析" }
+    ] }
+}

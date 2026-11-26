@@ -19,13 +19,14 @@ function walk(dir) {
   });
 }
 
-/** @param {string} root repo root containing src/ */
+/** @param {string} root repo root containing src/ (banned strings + import rules) and lessons/ (banned strings) */
 export function findViolations(root) {
   const srcDir = path.join(root, 'src');
   const runnersDir = path.join(srcDir, 'runners');
   const runnersIndex = path.join(runnersDir, 'index.mjs');
+  const lessonsDir = path.join(root, 'lessons');
   const out = [];
-  for (const file of walk(srcDir)) {
+  for (const file of [...walk(srcDir), ...walk(lessonsDir)]) {
     const rel = path.relative(root, file);
     const text = fs.readFileSync(file, 'utf8');
     const inRunners = file.startsWith(runnersDir + path.sep);
@@ -34,7 +35,8 @@ export function findViolations(root) {
         if (line.includes(s)) out.push(`${rel}:${i + 1}: contains "${s}" — ${MSG}`);
       }
     });
-    if (!file.endsWith('.mjs') || inRunners) continue;
+    // Import rules apply to src/ only; lessons/ is data.
+    if (!file.startsWith(srcDir + path.sep) || !file.endsWith('.mjs') || inRunners) continue;
     // Match over the whole text so multi-line import/export-from statements are caught.
     for (const m of text.matchAll(IMPORT_RE)) {
       const spec = m[1];
@@ -49,7 +51,20 @@ export function findViolations(root) {
   return out;
 }
 
-test('src/ respects core boundaries', () => {
+test('checker reports project strings in lessons/ with file and line', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tk-bound-'));
+  try {
+    fs.mkdirSync(path.join(tmp, 'lessons'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'lessons', 'ok.json'), '{ "import": "./runners/jest.mjs" }\n');
+    fs.writeFileSync(path.join(tmp, 'lessons', 'bad.json'), '{\n  "when": "edit lib/features/x"\n}\n');
+    const v = findViolations(tmp);
+    assert.deepEqual(v, [`${path.join('lessons', 'bad.json')}:2: contains "lib/features" — ${MSG}`]);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('src/ and lessons/ respect core boundaries', () => {
   const v = findViolations(repoRoot);
   assert.deepEqual(v, [], v.join('\n'));
 });

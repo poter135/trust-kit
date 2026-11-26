@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "id": "stale-facts",
+  "title": "引用過時事實",
+  "when": "寫文件、對外文案、報告，或引用數字、價格、名單時",
+  "triggers": {
+    "paths": {
+      "web": ["docs/**", "**/*.md"],
+      "flutter": ["docs/**", "**/*.md"]
+    },
+    "correctionWords": ["過時", "舊的", "早就改了", "數字不對", "已經停用", "已退休", "outdated", "stale", "wrong number", "no longer"]
+  },
+  "symptoms": [
+    "把已退休的名冊、表格或文件當成現況引用",
+    "對外文案或簡報用了過期的數字、價格或費率",
+    "某語系字串殘留舊幣別或舊費率",
+    "文件的進度敘述（未部署、暫定）早已不是事實"
+  ],
+  "remedies": [
+    { "id": "figure-source", "strength": "machine", "supervision": "machine", "defaultMode": "warn",
+      "condition": "改動段落出現數字（人數、金額、百分比）時，同段須有出處連結或「截至 YYYY-MM-DD」；缺少即警告，日期距今超過 30 天也警告。",
+      "setup": "設定要掃的文案目錄；首次執行只報新增段落" },
+    { "id": "retired-source-hint", "strength": "runtime", "supervision": "machine", "defaultMode": "warn",
+      "condition": "讀取或引用專案登記為已退休的資料來源路徑時即警告，並指出現行來源。",
+      "setup": "在專案設定登記退休路徑與對應的現行來源" },
+    { "id": "canonical-facts", "strength": "machine", "supervision": "machine", "defaultMode": "off",
+      "condition": "全域事實（價格、費率、公開連結）只在單一事實檔定義；掃描文案與各語系字串，出現事實檔登記的舊值即失敗。",
+      "setup": "建立事實檔與舊值清單；首次執行列出現有違規並逐一處理或登記例外" },
+    { "id": "status-expiry", "strength": "machine", "supervision": "machine", "defaultMode": "off",
+      "condition": "文件中的進度敘述（未部署、暫定、待確認等）必須帶複核日期；缺日期或日期已過即失敗。",
+      "setup": "列出要掃的進度字詞與文件範圍" }
+  ],
+  "escalation": { "windowDays": 30, "threshold": 2,
+    "suggest": [
+      { "remedy": "figure-source", "to": "enforce" },
+      { "remedy": "canonical-facts", "to": "warn", "ifSymptom": "語系" },
+      { "remedy": "retired-source-hint", "to": "enforce", "ifSymptom": "退休" }
+    ] }
+}

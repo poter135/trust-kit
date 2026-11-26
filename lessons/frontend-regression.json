@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "id": "frontend-regression",
+  "title": "前端改壞",
+  "when": "改到畫面、樣式、文案排版、元件時",
+  "triggers": {
+    "paths": {
+      "flutter": ["lib/**/*.dart", "!lib/**/*.g.dart", "!lib/**/*.freezed.dart", "!lib/l10n/generated/**"],
+      "web": ["**/*.css", "**/*.scss", "**/*.html", "**/*.jsx", "**/*.tsx", "**/*.vue", "**/*.svelte", "public/**"]
+    },
+    "correctionWords": ["改壞", "又壞", "跑版", "壞掉", "跟之前不一樣", "不像", "溢出", "看不到", "按不到"]
+  },
+  "symptoms": [
+    "新畫面不沿用既有 token／元件，風格跟其他頁不一樣",
+    "某語系、大字級或窄螢幕溢出或折行",
+    "原本好的畫面被後來的改動弄壞",
+    "宣稱完成但沒實際打開畫面看過"
+  ],
+  "remedies": [
+    { "id": "screenshot-receipt", "strength": "structure", "supervision": "machine", "defaultMode": "warn",
+      "condition": "push 或部署前，.trust/receipts/<HEAD 完整 sha>.json 存在；專案每個語系至少 1 張截圖，檔案存在且 sha256 相符；commit 欄位等於 HEAD。任一缺少即不通過。",
+      "setup": "接在 pre-push 與部署腳本前；格式參考 trust-kit screens collect" },
+    { "id": "style-token-ratchet", "strength": "machine", "supervision": "machine", "defaultMode": "warn",
+      "condition": "改動檔中寫死的色碼（hex、Color(0x…)）與字面字型的數量，每檔不得超過基準檔；基準只能往下修。",
+      "setup": "首次執行以專案現況產生基準檔" },
+    { "id": "layout-matrix", "strength": "machine", "supervision": "machine", "defaultMode": "off",
+      "condition": "列為關鍵的頁面 × 專案所有語系 × 字級 1.3 與 2.0 倍 × 寬 320px，任一組合出現溢出（Flutter RenderFlex overflow／網頁 scrollWidth > clientWidth）即失敗。",
+      "setup": "需列出關鍵頁面與長字串樣本" },
+    { "id": "snapshot-compare", "strength": "machine", "supervision": "human", "defaultMode": "off",
+      "condition": "關鍵頁面截圖在固定環境（固定字型、裝置尺寸、OS 映像）與基準圖比對，像素差 > 0 即失敗；更新基準圖必須在項目檔寫理由並經使用者核准。",
+      "setup": "需固定渲染環境；不得在不同 OS 間比對" },
+    { "id": "design-reference", "strength": "prose", "supervision": "reviewer", "defaultMode": "warn",
+      "condition": "新增頁面或元件檔時，收據的 designReference 欄位寫明對照的既有頁面或設計規範段落；空白即警告。",
+      "setup": "reviewer 對照截圖與該頁面" }
+  ],
+  "escalation": { "windowDays": 30, "threshold": 2,
+    "suggest": [
+      { "remedy": "screenshot-receipt", "to": "enforce" },
+      { "remedy": "layout-matrix", "to": "warn", "ifSymptom": "溢出" },
+      { "remedy": "snapshot-compare", "to": "warn", "ifSymptom": "原本好的畫面被弄壞" }
+    ] }
+}
