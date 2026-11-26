@@ -12,10 +12,10 @@ trust-kit 的 hook 會在你碰到容易出錯的檔案或指令時提醒你、�
 每個 session 開始時，hook 會注入一行：
 
 ```
-trust-kit CLI：node "/絕對路徑/bin/trust-kit.mjs"
+trust-kit CLI：node "/絕對路徑/bin/trust-kit.mjs"（session：<session id>）
 ```
 
-下文的 `<trust-kit CLI>` 一律代表這一行冒號後面的**整段指令**（含 `node` 與引號），原樣照抄。不要自己拼 plugin 路徑或環境變數：plugin 的根目錄變數只在 hook 裡有值，你的 Bash 工具裡沒有。找不到這一行時（例如 context 被壓縮過），在專案裡若有 `node_modules/.bin/trust-kit` 就用它，否則請使用者告訴你 trust-kit 的位置，不要猜。
+下文的 `<trust-kit CLI>` 一律代表這一行冒號後面、`（session：` 之前的**整段指令**（含 `node` 與引號），原樣照抄；`<session id>` 是括號裡的值（resume、compact 後會重新注入）。不要自己拼 plugin 路徑或環境變數：plugin 的根目錄變數只在 hook 裡有值，你的 Bash 工具裡沒有。找不到這一行時（例如 context 被壓縮過），在專案裡若有 `node_modules/.bin/trust-kit` 就用它，否則請使用者告訴你 trust-kit 的位置，不要猜。
 
 指令都在目標 repo 裡執行（`corrections` 以目前目錄判斷 repo，其他子指令可加 `--root <dir>`）。
 
@@ -29,7 +29,9 @@ trust-kit CLI：node "/絕對路徑/bin/trust-kit.mjs"
 
 它列出本 session 改過的檔、跑過的指令觸發了哪些條目，這些條目在本專案 `warn`／`enforce` 的改善方法（交付前要做到的通過條件），以及待處理的調嚴建議。逐條做到或向使用者說明哪條沒做到、為什麼；不要把沒做到的寫成完成。
 
-session id：hook 的狀態檔以它命名。已採用 trust-kit 的 repo 在 `.trust/.session/<session id>.json`；未採用的 repo 在 `~/.trust-kit/repos/<repo 根目錄絕對路徑的 sha256 前 16 碼>/.session/`（`TRUST_KIT_HOME` 可覆寫 `~/.trust-kit`）。不知道自己的 session id 時，取該目錄最新修改的那個檔名，例如 `ls -t .trust/.session/ | head -1`。
+session id 用 SessionStart 那一行 `（session：<session id>）` 裡的值。context 裡找不到那一行時，用環境變數 `$CLAUDE_CODE_SESSION_ID`（例如 `--session "$CLAUDE_CODE_SESSION_ID"`）；兩者都沒有就告訴使用者無法執行收尾檢查，不要猜別的 session id（猜錯會拿到別的 session 的結果）。
+
+輸出「沒有這個 session 的紀錄」不代表沒事：表示這個 session 還沒觸發過任何條目的紀錄，或 session id 錯了；確認 id 正確後照實告訴使用者。
 
 ## 2. 被糾正時
 

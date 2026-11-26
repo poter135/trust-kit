@@ -21,6 +21,7 @@ export function toRelPosix(repoRoot, absPath) {
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+/;
 const SUDO = /^sudo\s+/;
+const ENV = /^env\s+/;
 const GIT_OPTION = /^git\s+(?:-[Cc]\s+(?:"[^"]*"|'[^']*'|\S+)|--no-pager)(?=\s|$)/;
 
 /**
@@ -50,7 +51,7 @@ function splitOutsideQuotes(command) {
 
 /**
  * Splits a shell command into segments on `&&`, `||`, `;`, `|` and newlines outside quotes. Each segment is trimmed,
- * loses leading `NAME=value` assignments and `sudo`, and has git global options (`-C <path>`, `-c <k=v>`,
+ * loses leading `NAME=value` assignments, `sudo` and an `env` command (with its assignments), and has git global options (`-C <path>`, `-c <k=v>`,
  * `--no-pager`) removed so it reads `git <subcommand> …`. Empty segments are dropped.
  * @param {string} command @returns {string[]}
  */
@@ -59,7 +60,7 @@ export function splitCommand(command) {
     let seg = raw.trim();
     for (let prev = ''; prev !== seg;) {
       prev = seg;
-      seg = seg.replace(ASSIGNMENT, '').replace(SUDO, '').replace(GIT_OPTION, 'git');
+      seg = seg.replace(ASSIGNMENT, '').replace(SUDO, '').replace(ENV, '').replace(GIT_OPTION, 'git');
     }
     return seg;
   }).filter((s) => s.length > 0);

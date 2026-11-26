@@ -37,6 +37,10 @@ test('SKILL.md mentions report-only /correct and manual fallback', () => {
   }
   // ${CLAUDE_PLUGIN_ROOT} is not set in Claude's Bash tool: commands must use the CLI path from the SessionStart context.
   assert.doesNotMatch(text, /CLAUDE_PLUGIN_ROOT/);
+  // the session id comes from the SessionStart line (fallback: $CLAUDE_CODE_SESSION_ID), never from a directory listing.
+  assert.ok(text.includes('（session：'), 'SKILL.md must name the session id from the SessionStart line');
+  assert.ok(text.includes('CLAUDE_CODE_SESSION_ID'));
+  assert.doesNotMatch(text, /ls -t|最新修改/);
 });
 
 test('README pstack section has the tested commit field', () => {

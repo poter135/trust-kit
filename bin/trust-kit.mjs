@@ -20,7 +20,7 @@ import { ITEMS_DIR } from '../src/items.mjs';
 import {
   verifyLessonSettings, loadLessonSettings, activeLessons, remedyState, setRemedyMode, dismissLesson, SETTINGS_FILE as LESSONS_FILE,
 } from '../src/lessons/settings.mjs';
-import { resolveStore, readSession } from '../src/lessons/store.mjs';
+import { resolveStore, readSession, hasSession } from '../src/lessons/store.mjs';
 import { appendCorrection, labelCorrection, readCorrections, CorrectionError } from '../src/lessons/corrections.mjs';
 import { sessionLessons } from '../src/lessons/match.mjs';
 import { lessonStatus, unclassifiedCount, unclassifiedHint } from '../src/lessons/status.mjs';
@@ -118,7 +118,7 @@ const SUBCOMMANDS = {
     desc: `lessons library (--root <dir>, default cwd): \`lessons verify\` checks ${LESSONS_FILE} (lesson/remedy ids exist; warn/enforce remedies name an enforced rule; exit 1 on problems); `
       + '`lessons status [--json]` lists confirmed corrections per lesson, guardian and escalation suggestions; '
       + '`lessons set <lesson> <remedy> --mode off|warn|enforce [--rule <id>]` and `lessons dismiss <lesson> --until <YYYY-MM-DD>` write the settings (set then runs verify; exit 1 on problems); '
-      + '`lessons check --session <id>` lists lessons this session triggered, their warn/enforce remedies and pending suggestions (always exit 0); '
+      + '`lessons check --session <id>` lists lessons this session triggered, their warn/enforce remedies and pending suggestions, or says the session has no record (always exit 0); '
       + '`lessons export <id> [--out <file>] [--banned a,b] [--allow a,b]` prints a project lesson as a trust-kit library file (exit 1 without writing when it names the project; --allow exempts folder-name/--banned terms, never the built-in banned list)',
     run(flags, positional) {
       const root = typeof flags.root === 'string' ? flags.root : process.cwd();
@@ -183,6 +183,10 @@ const SUBCOMMANDS = {
           try {
             if (typeof flags.session !== 'string') throw new Error('missing --session <id>');
             const { store, settings, lessons, status } = load();
+            if (!hasSession(store, flags.session)) {
+              console.log(`lessons check: 沒有這個 session 的紀錄：可能尚未編輯或觸發任何條目（session ${flags.session}）`);
+              return 0;
+            }
             const state = readSession(store, flags.session);
             const hit = sessionLessons({ lessons, settings, state });
             if (hit.length === 0) { console.log('lessons check: this session triggered no lessons'); return 0; }

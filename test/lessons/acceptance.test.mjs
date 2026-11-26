@@ -92,6 +92,10 @@ test('acceptance: spec §9 scenario 4', () => withRepo({ 'trust.config.json': '{
   const file = path.join(repo, '.trust', 'corrections.jsonl');
   const rows = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
   assert.equal(rows.filter((c) => c.lesson === FR).length, 0);
+  // positive control (§8.3): the correction word was seen, so it is recorded as unclassified.
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].lesson, null);
+  assert.equal(rows[0].status, 'unconfirmed');
 }));
 
 test('acceptance: spec §9 scenario 5', () => withRepo({ 'trust.config.json': '{}\n', 'package.json': '{}\n' }, (repo, env) => {

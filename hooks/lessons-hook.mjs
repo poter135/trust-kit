@@ -152,7 +152,7 @@ function dispatch(event, input, store, ctx, state, sessionId, cwd) {
   }
   const n = L.unclassifiedCount(corrections);
   if (n >= 2) texts.push(`[trust-kit 經驗庫] ${L.unclassifiedHint(n)}`);
-  texts.push(`trust-kit CLI：${CLI}`);
+  texts.push(`trust-kit CLI：${CLI}（session：${sessionId}）`);
   return { texts, dirty };
 }
 

@@ -220,10 +220,19 @@ test('hooks.json commands point to existing files', () => {
 test('SessionStart always names the CLI path, even with nothing else to inject', () => withRepo((repo, home) => {
   writeFiles(repo, { '.trust/lessons.json': JSON.stringify({ version: 1, disabled: ['stale-main'] }) });
   const text = context(run('SessionStart', { session_id: 's1', cwd: repo, source: 'startup' }, home), 'SessionStart');
-  assert.equal(text, `trust-kit CLI：node ${JSON.stringify(path.join(root, 'bin', 'trust-kit.mjs'))}`);
+  assert.equal(text, `trust-kit CLI：node ${JSON.stringify(path.join(root, 'bin', 'trust-kit.mjs'))}（session：s1）`);
   cliPath(text);
-  // resume: reminders already given, the CLI line is still there.
-  assert.match(context(run('SessionStart', { session_id: 's1', cwd: repo, source: 'resume' }, home), 'SessionStart'), /^trust-kit CLI：/);
+  // resume / compact: reminders already given, the CLI line with the session id is still there.
+  for (const source of ['resume', 'compact']) {
+    assert.equal(context(run('SessionStart', { session_id: 's1', cwd: repo, source }, home), 'SessionStart'), text);
+  }
+  // non-adopted repo: same line, its own session id.
+  const other = makeRepo();
+  try {
+    commit(other, { 'README.md': 'x\n' });
+    assert.match(context(run('SessionStart', { session_id: 'abc-9', cwd: other, source: 'startup' }, home), 'SessionStart'),
+      /^trust-kit CLI：node "[^"]+"（session：abc-9）$/m);
+  } finally { fs.rmSync(other, { recursive: true, force: true }); }
 }));
 
 test('PostToolUse Bash is a no-op, even outside git', () => {

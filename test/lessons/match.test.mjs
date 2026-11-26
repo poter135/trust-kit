@@ -52,6 +52,14 @@ test('splitCommand splits on && || ; | and newlines, strips assignments and git 
   assert.deepEqual(splitCommand('cd /x && git -C /y status'), ['cd /x', 'git status']);
 });
 
+test('splitCommand strips a leading env command and its assignments', () => {
+  assert.deepEqual(splitCommand('env FOO=1 git push'), ['git push']);
+  assert.deepEqual(splitCommand('env git push'), ['git push']);
+  assert.deepEqual(splitCommand('sudo env A=1 B="x y" git -C /r push'), ['git push']);
+  assert.deepEqual(ids({ kind: 'command', command: 'cd x && env FOO=1 git push' }).sort(), ['stale-main', 'unverified-done']);
+  assert.deepEqual(splitCommand('envsubst < a'), ['envsubst < a']);
+});
+
 test('sessionStart triggers stale-main only', () => {
   assert.deepEqual(ids({ kind: 'sessionStart' }), ['stale-main']);
 });

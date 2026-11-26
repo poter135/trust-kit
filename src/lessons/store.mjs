@@ -56,6 +56,11 @@ function sessionFile(store, sessionId) {
   return path.join(store.dir, SESSION_DIR, `${sessionId}.json`);
 }
 
+/** Whether hook state exists for `sessionId` (throws for an invalid id). @param {Store} store @param {string} sessionId */
+export function hasSession(store, sessionId) {
+  return fs.existsSync(sessionFile(store, sessionId));
+}
+
 /** @returns {SessionState} */
 const emptyState = () => ({ reminded: [], touched: [], commands: [], wrote: false });
 const strList = (v) => Array.isArray(v) && v.every((s) => typeof s === 'string');

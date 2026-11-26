@@ -168,6 +168,12 @@ test('lessons check lists lessons touched this session', () => withRepo(({ repo,
   const none = run(['lessons', 'check', '--session', 'nobody']);
   assert.equal(none.status, 0);
   assert.doesNotMatch(none.stdout, /frontend-regression/);
+  assert.match(none.stdout, /沒有這個 session 的紀錄：可能尚未編輯或觸發任何條目/);
+  assert.doesNotMatch(none.stdout, /triggered no lessons/);
+  // a session with state but no triggered lesson still says so plainly.
+  writeSession({ repoRoot: repo, adopted: true, dir: path.join(repo, '.trust') }, 'sess-2',
+    { reminded: [], touched: [], commands: ['ls'], wrote: false });
+  assert.match(run(['lessons', 'check', '--session', 'sess-2']).stdout, /this session triggered no lessons/);
   const badId = run(['lessons', 'check', '--session', '../x']);
   assert.equal(badId.status, 0);
   assert.match(badId.stderr, /session id/);
