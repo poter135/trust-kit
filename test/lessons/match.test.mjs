@@ -95,6 +95,13 @@ test('reminder lists enforce condition and unset defaults', () => {
   assert.ok(deliver.includes(lesson.remedies.find((r) => r.id === 'design-reference').condition));
   assert.ok(deliver.includes(lesson.remedies.find((r) => r.id === 'snapshot-compare').condition));
   assert.ok(!deliver.includes(lesson.remedies.find((r) => r.id === 'layout-matrix').condition));
+  // every remedy's condition is shown: unset machine remedies as a suggestion on their status line.
+  const layout = lesson.remedies.find((r) => r.id === 'layout-matrix');
+  assert.ok(lines.includes(`- layout-matrix 未設定（建議 off） — 建議條件：${layout.condition}`), text);
+  for (const r of lesson.remedies) assert.ok(text.includes(r.condition), r.id);
+  // a remedy configured off shows its condition as not enabled.
+  const off = reminderText({ lesson, settings: settingsOf({ stack: ['web'], remedies: { 'frontend-regression': { 'layout-matrix': { mode: 'off' } } } }), recentCount: 0 });
+  assert.ok(off.split('\n').includes(`- layout-matrix off — 條件（未啟用）：${layout.condition}`), off);
   assert.equal(lines.at(-1), '近 30 天此類糾正：1 次');
 });
 

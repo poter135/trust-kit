@@ -111,7 +111,9 @@ export function triggeredLessons({ lessons, settings, event }) {
 
 /**
  * Reminder injected when a lesson triggers (spec §8.1): title, symptoms, each remedy's project state, what must be
- * done before delivery (warn/enforce conditions plus reviewer/human remedies), and the recent correction count.
+ * done before delivery (warn/enforce conditions plus reviewer/human remedies), and the recent correction count. Every
+ * remedy's condition appears once: remedies not on the delivery list show it on their state line, as a suggestion
+ * (`未設定（建議 <defaultMode>） — 建議條件：…`) or as not enabled (`off — 條件（未啟用）：…`).
  * @param {{ lesson: Lesson, settings: LessonSettings, recentCount: number, settingsError?: string }} opts
  * @returns {string}
  */
@@ -124,9 +126,15 @@ export function reminderText({ lesson, settings, recentCount, settingsError }) {
   for (const r of lesson.remedies) {
     const st = remedyState(settings, lesson.id, r.id);
     const mode = st.configured ? st.mode : `未設定（建議 ${r.defaultMode}）`;
-    lines.push(`- ${r.id} ${mode}${st.rule ? `（${st.rule}）` : ''}`);
+    const head = `- ${r.id} ${mode}${st.rule ? `（${st.rule}）` : ''}`;
     if (st.mode === 'warn' || st.mode === 'enforce') todo.push(`- ${r.id}（${st.mode}）：${r.condition}`);
     else if (r.supervision === 'reviewer' || r.supervision === 'human') todo.push(`- ${r.id}（${r.supervision} 把關）：${r.condition}`);
+    else {
+      // Not on the delivery list: show the condition here, as a suggestion (unset) or as not enabled (off).
+      lines.push(`${head} — ${st.configured ? '條件（未啟用）' : '建議條件'}：${r.condition}`);
+      continue;
+    }
+    lines.push(head);
   }
   lines.push('交付前你要做到：', ...(todo.length > 0 ? todo : ['- （本專案尚未啟用此條目的檢查）']));
   lines.push(`近 ${lesson.escalation.windowDays} 天此類糾正：${recentCount} 次`);

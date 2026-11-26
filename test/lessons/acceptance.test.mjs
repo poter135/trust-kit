@@ -50,6 +50,7 @@ test('acceptance: spec §9 scenarios 1–3', () => withRepo({ 'package.json': '{
   assert.equal(lesson.remedies.length, 5);
   for (const r of lesson.remedies) {
     assert.ok(first.includes(`- ${r.id} 未設定（建議 ${r.defaultMode}）`), r.id);
+    assert.ok(first.includes(r.condition), `condition of ${r.id} shown in a fresh project's first reminder`);
   }
   // same session, another frontend file → no second reminder.
   assert.equal(hook(env, 'PreToolUse', edit(repo, 's1', path.join(repo, 'src', 'Other.css'))), '');
