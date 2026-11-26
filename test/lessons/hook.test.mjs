@@ -133,13 +133,34 @@ test('correction after a frontend edit appends unconfirmed and asks to confirm',
   assert.ok(text.includes('frontend-regression'), text);
   assert.ok(text.includes('corrections label <id> <lesson|none> [--symptom <文字>] [--dismiss]'), text);
   assert.equal(cliPath(text), path.join(root, 'bin', 'trust-kit.mjs'));
-  // a correction word with nothing triggered is recorded with lesson null.
-  const t2 = context(run('UserPromptSubmit', { session_id: 's9', cwd: repo, prompt: 'you did not test, not verified' }, home), 'UserPromptSubmit');
+  // a correction word with no matching lesson, in a session with activity, is recorded with lesson null.
+  const t2 = context(run('UserPromptSubmit', { session_id: 's1', cwd: repo, prompt: 'you did not test, not verified' }, home), 'UserPromptSubmit');
   const row = corrections(path.join(repo, '.trust'))[1];
   assert.equal(row.lesson, null);
   assert.ok(t2.includes(row.id), t2);
   // no correction word → nothing.
   silent(run('UserPromptSubmit', { session_id: 's1', cwd: repo, prompt: 'thanks, looks good' }, home));
+  assert.equal(corrections(path.join(repo, '.trust')).length, 2);
+}));
+
+test('unclassified capture: only with session activity, once per session, never for prompts over 2000 characters', () => withRepo((repo, home) => {
+  const prompt = (session, text) => run('UserPromptSubmit', { session_id: session, cwd: repo, prompt: text }, home);
+  // no activity in the session → ordinary questions are not corrections.
+  silent(prompt('s1', '我看不到 build 的 log，是不是 stack overflow 了'));
+  silent(prompt('s1', '這個套件是不是過時了'));
+  silent(prompt('s1', '這頁又跑版了'));
+  assert.deepEqual(corrections(path.join(repo, '.trust')), []);
+  // activity (an edit no lesson matches) → the first unmatched correction is recorded, the second is not.
+  silent(run('PostToolUse', edit(repo, 'README.md'), home));
+  assert.match(context(prompt('s1', '這頁又跑版了'), 'UserPromptSubmit'), /未歸類，lesson: null/);
+  silent(prompt('s1', 'you did not test, not verified'));
+  assert.equal(corrections(path.join(repo, '.trust')).length, 1);
+  // a matching lesson is still recorded in a session that already has its unclassified row.
+  silent(run('PostToolUse', edit(repo, 'public/a.css'), home));
+  assert.match(context(prompt('s1', '跑版了'), 'UserPromptSubmit'), /frontend-regression/);
+  assert.equal(corrections(path.join(repo, '.trust')).length, 2);
+  // > 2000 characters → nothing, even for a matching lesson.
+  silent(prompt('s1', `跑版了\n${'x'.repeat(2000)}`));
   assert.equal(corrections(path.join(repo, '.trust')).length, 2);
 }));
 

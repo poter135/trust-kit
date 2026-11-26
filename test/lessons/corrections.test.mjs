@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  detectCorrection, appendCorrection, labelCorrection, readCorrections, redactSecrets,
+  detectCorrection, appendCorrection, labelCorrection, readCorrections, redactSecrets, UNCLASSIFIED_KEY,
 } from '../../src/lessons/corrections.mjs';
 import { loadLibrary, LIBRARY_DIR } from '../../src/lessons/library.mjs';
 import { parseLessonSettings } from '../../src/lessons/settings.mjs';
@@ -34,7 +34,20 @@ test('keyword plus touched frontend file records frontend-regression', () => {
 
 test('keyword without touched file does not record that lesson; marks unmatched', () => {
   assert.deepEqual(detect('這頁又跑版了', { touched: ['README.md'] }), { lessons: [], unmatched: true });
-  assert.deepEqual(detect('這頁又跑版了'), { lessons: [], unmatched: true });
+});
+
+test('unmatched needs session activity, once per session; long prompts are never corrections', () => {
+  // no activity (nothing written, touched or run) → an ordinary question, not a correction.
+  assert.deepEqual(detect('我看不到 build 的 log，是不是 stack overflow 了'), { lessons: [], unmatched: false });
+  assert.deepEqual(detect('這頁又跑版了'), { lessons: [], unmatched: false });
+  assert.deepEqual(detect('這頁又跑版了', { wrote: true }), { lessons: [], unmatched: true });
+  // already captured one unclassified correction this session → no second one.
+  assert.deepEqual(detect('這頁又跑版了', { touched: ['README.md'], reminded: [UNCLASSIFIED_KEY] }), { lessons: [], unmatched: false });
+  assert.equal(UNCLASSIFIED_KEY, 'unclassified');
+  // > 2000 characters (pasted content) → nothing at all, even a matching lesson.
+  const long = `這頁又跑版了 ${'x'.repeat(2000)}`;
+  assert.deepEqual(detect(long, { touched: ['public/style.css'] }), { lessons: [], unmatched: false });
+  assert.deepEqual(detect(`這頁又跑版了${'字'.repeat(1994)}`, { touched: ['public/style.css'] }).lessons, ['frontend-regression']);
 });
 
 test('no correction word → nothing, not unmatched', () => {
@@ -47,7 +60,7 @@ test('commands lesson needs a matching command; sessionStart lesson needs a writ
   // stale-main: sessionStart + commands; either qualifies it.
   assert.deepEqual(detect('沒同步', { wrote: true }).lessons, ['stale-main']);
   assert.deepEqual(detect('沒同步', { commands: ['git merge x'] }).lessons, ['stale-main']);
-  assert.deepEqual(detect('沒同步'), { lessons: [], unmatched: true });
+  assert.deepEqual(detect('沒同步'), { lessons: [], unmatched: false });
 });
 
 test('quote omitted when recordQuote false; redacted and ≤40 chars when true', () => withStore((store) => {
@@ -67,6 +80,20 @@ test('quote omitted when recordQuote false; redacted and ≤40 chars when true',
   assert.equal(a.id.slice(2, 10), a.at.slice(0, 10).replaceAll('-', ''));
   assert.deepEqual(la, a);
   assert.deepEqual(a, { v: 1, id: a.id, at: a.at, ...base });
+}));
+
+test('symptom is redacted and capped at 200 characters on add and on label', () => withStore((store) => {
+  const symptom = `按鈕溢出 token sk-abcdefghijklmnop1234 ${'字'.repeat(300)}`;
+  const a = appendCorrection(store, { ...base, symptom }, { recordQuote: false });
+  assert.ok(!a.symptom.includes('sk-'), a.symptom);
+  assert.ok(a.symptom.startsWith('按鈕溢出 token [redacted] 字'), a.symptom);
+  assert.equal([...a.symptom].length, 200);
+  labelCorrection(store, a.id, { lesson: 'frontend-regression', status: 'confirmed', symptom });
+  const ref = lines(store)[1];
+  assert.ok(!ref.symptom.includes('sk-'), ref.symptom);
+  assert.equal([...ref.symptom].length, 200);
+  assert.equal(readCorrections(store).items[0].symptom, ref.symptom);
+  assert.equal(appendCorrection(store, { ...base, symptom: '  短  ' }, { recordQuote: false }).symptom, '短');
 }));
 
 test('redactSecrets masks token-looking strings and leaves prose alone', () => {

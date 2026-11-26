@@ -19,6 +19,11 @@ import { sessionLessons } from './match.mjs';
 export const CORRECTIONS_FILE = 'corrections.jsonl';
 export const STATUSES = /** @type {const} */ (['unconfirmed', 'confirmed', 'dismissed']);
 const QUOTE_MAX = 40;
+/** Session-state `reminded` key marking that this session already recorded its one unclassified correction. */
+export const UNCLASSIFIED_KEY = 'unclassified';
+/** Longer prompts (characters) are not checked for corrections. */
+export const PROMPT_MAX = 2000;
+const SYMPTOM_MAX = 200;
 const ID_RE = /^c-\d{8}-[0-9a-f]{4}$/;
 
 export class CorrectionError extends Error {
@@ -33,16 +38,23 @@ const fileOf = (store) => path.join(store.dir, CORRECTIONS_FILE);
  * Lessons the user's prompt corrects: a lesson qualifies when one of its correctionWords appears in the prompt
  * (case-insensitive) and it triggered this session — a touched path matches it (`paths`), a recorded command matches
  * it (`commands`), or the session wrote anything (`sessionStart`). `unmatched` is true when some lesson's word
- * appeared but no lesson qualified (the caller records it with `lesson: null`).
+ * appeared, no lesson qualified, the session has activity (wrote, touched a file or ran a recorded command) and has
+ * not yet recorded an unclassified correction (`reminded` lacks UNCLASSIFIED_KEY); the caller records it with
+ * `lesson: null` and adds the key. Prompts longer than PROMPT_MAX characters (usually pasted content) are never
+ * corrections.
  * @param {{ prompt: string, lessons: Lesson[], settings: LessonSettings, state: SessionState }} opts
  * @returns {{ lessons: string[], unmatched: boolean }}
  */
 export function detectCorrection({ prompt, lessons, settings, state }) {
-  const text = String(prompt ?? '').toLowerCase();
+  const raw = String(prompt ?? '');
+  if ([...raw].length > PROMPT_MAX) return { lessons: [], unmatched: false };
+  const text = raw.toLowerCase();
   const worded = lessons.filter((l) => l.triggers.correctionWords.some((w) => text.includes(w.toLowerCase())));
   const triggered = new Set(sessionLessons({ lessons: worded, settings, state }).map((l) => l.id));
   const hit = worded.filter((l) => triggered.has(l.id));
-  return { lessons: hit.map((l) => l.id), unmatched: worded.length > 0 && hit.length === 0 };
+  const active = state.wrote || state.touched.length > 0 || state.commands.length > 0;
+  const unmatched = worded.length > 0 && hit.length === 0 && active && !state.reminded.includes(UNCLASSIFIED_KEY);
+  return { lessons: hit.map((l) => l.id), unmatched };
 }
 
 const SECRET_PATTERNS = [
@@ -60,6 +72,10 @@ const SECRET_PATTERNS = [
 export function redactSecrets(s) {
   return SECRET_PATTERNS.reduce((acc, re) => acc.replace(re, '[redacted]'), String(s));
 }
+
+/** A symptom as stored: secrets redacted, trimmed, cut to SYMPTOM_MAX characters (code points); null stays null. */
+const cleanSymptom = (/** @type {string | null | undefined} */ s) =>
+  (typeof s === 'string' ? [...redactSecrets(s).trim()].slice(0, SYMPTOM_MAX).join('') : null);
 
 const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
 
@@ -105,7 +121,7 @@ function appendLine(/** @type {Store} */ store, /** @type {object} */ obj) {
 /**
  * Appends one correction (one whole line in a single append). Generates `id` (`c-YYYYMMDD-<4 hex>`, local date,
  * unique in the file) and `at` (local time with offset). `quote` is written only when `recordQuote` is true: the
- * prompt with secrets redacted, cut to 40 characters (code points).
+ * prompt with secrets redacted, cut to 40 characters (code points). `symptom` is redacted and cut to 200 characters.
  * @param {Store} store @param {CorrectionInput} partial @param {{ recordQuote: boolean, prompt?: string }} opts
  * @returns {Correction}
  */
@@ -117,14 +133,14 @@ export function appendCorrection(store, partial, { recordQuote, prompt }) {
   do id = `c-${day}-${crypto.randomBytes(2).toString('hex')}`; while (taken.has(id));
   /** @type {Correction} */
   const entry = { v: 1, id, at, sessionId: partial.sessionId, lesson: partial.lesson, status: partial.status,
-    files: [...partial.files], symptom: partial.symptom ?? null };
+    files: [...partial.files], symptom: cleanSymptom(partial.symptom) };
   if (recordQuote) entry.quote = [...redactSecrets(String(prompt ?? '')).trim()].slice(0, QUOTE_MAX).join('');
   appendLine(store, entry);
   return entry;
 }
 
 /**
- * Labels an existing correction by appending `{"v":1,"ref":id,"status","lesson","symptom"}`.
+ * Labels an existing correction by appending `{"v":1,"ref":id,"status","lesson","symptom"}` (symptom redacted, ≤ 200 characters).
  * Throws CorrectionError (message names the id) when no correction has that id.
  * @param {Store} store @param {string} id
  * @param {{ lesson: string | null, status: CorrectionStatus, symptom?: string | null }} label
@@ -133,7 +149,7 @@ export function labelCorrection(store, id, { lesson, status, symptom }) {
   if (!readCorrections(store).items.some((c) => c.id === id)) {
     throw new CorrectionError(`corrections: no correction with id "${id}" in ${fileOf(store)}`);
   }
-  appendLine(store, { v: 1, ref: id, status, lesson, symptom: symptom ?? null });
+  appendLine(store, { v: 1, ref: id, status, lesson, symptom: cleanSymptom(symptom) });
 }
 
 const isStr = (v) => typeof v === 'string';

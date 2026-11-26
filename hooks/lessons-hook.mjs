@@ -124,6 +124,8 @@ function dispatch(event, input, store, ctx, state, sessionId, cwd) {
     /** @type {(string | null)[]} */
     const targets = found.unmatched ? [null] : found.lessons;
     if (targets.length === 0) return { texts: [], dirty: false };
+    // At most one unclassified (lesson: null) capture per session (spec §8.3).
+    if (found.unmatched) state.reminded.push(L.UNCLASSIFIED_KEY);
     const lines = ['[trust-kit 經驗庫] 使用者這則訊息像是在糾正，已記錄為未確認（unconfirmed）：'];
     for (const lessonId of targets) {
       const lesson = ctx.lessons.find((l) => l.id === lessonId);
@@ -137,7 +139,7 @@ function dispatch(event, input, store, ctx, state, sessionId, cwd) {
     }
     lines.push('請跟使用者確認這是不是糾正、屬於哪一類後執行（不是糾正就加 --dismiss；未知類別用 none）：',
       `${CLI} corrections label <id> <lesson|none> [--symptom <文字>] [--dismiss]`);
-    return { texts: [lines.join('\n')], dirty: false };
+    return { texts: [lines.join('\n')], dirty: found.unmatched };
   }
 
   // SessionStart
