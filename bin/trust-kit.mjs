@@ -117,7 +117,7 @@ const SUBCOMMANDS = {
   lessons: {
     desc: `lessons library (--root <dir>, default cwd): \`lessons verify\` checks ${LESSONS_FILE} (lesson/remedy ids exist; warn/enforce remedies name an enforced rule; exit 1 on problems); `
       + '`lessons status [--json]` lists confirmed corrections per lesson, guardian and escalation suggestions; '
-      + '`lessons set <lesson> <remedy> --mode off|warn|enforce [--rule <id>]` and `lessons dismiss <lesson> --until <YYYY-MM-DD>` write the settings (set then runs verify; exit 1 on problems); '
+      + '`lessons set <lesson> <remedy> --mode off|warn|enforce [--rule <id>]` and `lessons dismiss <lesson> --until <YYYY-MM-DD>` write the settings (both check the lesson id first, set also the remedy id and, for warn/enforce, an enforced rule; on a problem exit 1 and write nothing; set then runs verify); '
       + '`lessons check --session <id>` lists lessons this session triggered, their warn/enforce remedies and pending suggestions, or says the session has no record (always exit 0); '
       + '`lessons export <id> [--out <file>] [--banned a,b] [--allow a,b]` prints a project lesson as a trust-kit library file (exit 1 without writing when it names the project; --allow exempts folder-name/--banned terms, never the built-in banned list)',
     run(flags, positional) {
@@ -139,7 +139,7 @@ const SUBCOMMANDS = {
       /** @type {Record<string, () => number>} */
       const actions = {
         verify() {
-          const problems = verifyLessonSettings({ repoRoot: root });
+          const problems = verifyLessonSettings({ repoRoot: repoRoot() });
           for (const p of problems) console.error(`✗ ${p}`);
           console.error(problems.length ? `lessons verify: ${problems.length} problem(s)` : 'lessons verify: ok');
           return problems.length ? 1 : 0;

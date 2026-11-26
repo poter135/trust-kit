@@ -4,7 +4,7 @@ import path from 'node:path';
 import { CORRECTIONS_FILE } from './corrections.mjs';
 import { LessonError } from './schema.mjs';
 import { loadLessonSettings, SETTINGS_FILE } from './settings.mjs';
-import { ensureGitignore, userStoreDir } from './store.mjs';
+import { assertTrustDir, ensureGitignore, userStoreDir } from './store.mjs';
 
 /**
  * Adopts `repoRoot`: creates `.trust/` and `.trust/lessons.json` (`{ version: 1, stack: <detected>, recordQuote: false }`)
@@ -19,9 +19,7 @@ export function initProject(repoRoot) {
   /** @type {string[]} */
   const created = [];
   const dir = path.join(repoRoot, '.trust');
-  if (fs.existsSync(dir) && !fs.statSync(dir).isDirectory()) {
-    throw new LessonError('(repo)', `${dir} exists but is not a directory`, 'rename or remove that file, then run trust-kit init again', dir);
-  }
+  assertTrustDir(repoRoot, dir);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir);
     created.push('.trust/');

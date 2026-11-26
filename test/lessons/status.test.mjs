@@ -116,16 +116,34 @@ const readSettings = (repo) => fs.readFileSync(path.join(repo, SETTINGS_FILE), '
 test('lessons set writes the file and verify failure exits 1', () => withRepo(({ repo, run }) => {
   fs.mkdirSync(path.join(repo, '.trust'), { recursive: true });
   fs.writeFileSync(path.join(repo, SETTINGS_FILE), JSON.stringify({ version: 1, stack: ['web'], recordQuote: true }));
+  const before = readSettings(repo);
   const r = run(['lessons', 'set', 'frontend-regression', 'screenshot-receipt', '--mode', 'enforce', '--rule', 'R-NOPE']);
   assert.equal(r.status, 1, r.stderr);
   assert.match(r.stderr, /R-NOPE/);
+  assert.equal(readSettings(repo), before, 'an invalid rule must not be written');
+  fs.writeFileSync(path.join(repo, '.trust', 'rules.json'), JSON.stringify({ version: 1, rules: [
+    { id: 'R-UI', source: 'docs/rules.md#ui', summary: 's', layer: 'machine', status: 'enforced', check: { runnerId: 'unit', file: 'test/x.test.mjs', testName: 'x' } }] }));
+  const ok = run(['lessons', 'set', 'frontend-regression', 'screenshot-receipt', '--mode', 'enforce', '--rule', 'R-UI']);
+  assert.equal(ok.status, 0, ok.stderr);
   const text = readSettings(repo);
   assert.deepEqual(JSON.parse(text), { version: 1, stack: ['web'], recordQuote: true,
-    remedies: { 'frontend-regression': { 'screenshot-receipt': { mode: 'enforce', rule: 'R-NOPE' } } } });
+    remedies: { 'frontend-regression': { 'screenshot-receipt': { mode: 'enforce', rule: 'R-UI' } } } });
   assert.ok(text.startsWith('{\n  "version": 1,') && text.endsWith('}\n'), text);
   const off = run(['lessons', 'set', 'frontend-regression', 'screenshot-receipt', '--mode', 'off']);
   assert.equal(off.status, 0, off.stderr);
-  assert.deepEqual(JSON.parse(readSettings(repo)).remedies, { 'frontend-regression': { 'screenshot-receipt': { mode: 'off', rule: 'R-NOPE' } } });
+  assert.deepEqual(JSON.parse(readSettings(repo)).remedies, { 'frontend-regression': { 'screenshot-receipt': { mode: 'off', rule: 'R-UI' } } });
+  // typo lesson or remedy id, warn without any rule: exit 1, file unchanged.
+  const kept = readSettings(repo);
+  for (const [args, re] of [
+    [['frontend-regresion', 'screenshot-receipt', '--mode', 'off'], /unknown lesson id "frontend-regresion"/],
+    [['frontend-regression', 'screenshot-reciept', '--mode', 'off'], /unknown remedy id "screenshot-reciept"/],
+    [['stale-main', 'behind-warning', '--mode', 'warn'], /has no "rule"/],
+  ]) {
+    const t = run(['lessons', 'set', ...args]);
+    assert.equal(t.status, 1, t.stderr);
+    assert.match(t.stderr, re);
+    assert.equal(readSettings(repo), kept, args.join(' '));
+  }
   const bad = run(['lessons', 'set', 'frontend-regression', 'screenshot-receipt', '--mode', 'loud']);
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /loud/);
@@ -139,6 +157,14 @@ test('lessons set and dismiss create the file in an adopted repo, refuse in a no
     const bad = run(['lessons', 'dismiss', 'frontend-regression', '--until', 'next week']);
     assert.equal(bad.status, 1);
     assert.match(bad.stderr, /YYYY-MM-DD/);
+    const kept = readSettings(repo);
+    for (const [args, re] of [[['no-such-lesson', '--until', '2026-12-31'], /unknown lesson id "no-such-lesson"/],
+      [['frontend-regression', '--until', '2026-13-45'], /2026-13-45/]]) {
+      const t = run(['lessons', 'dismiss', ...args]);
+      assert.equal(t.status, 1, t.stderr);
+      assert.match(t.stderr, re);
+      assert.equal(readSettings(repo), kept, args.join(' '));
+    }
   });
   withRepo(({ repo, run }) => {
     for (const args of [['lessons', 'set', 'frontend-regression', 'screenshot-receipt', '--mode', 'off'],
@@ -150,6 +176,27 @@ test('lessons set and dismiss create the file in an adopted repo, refuse in a no
     assert.equal(fs.existsSync(path.join(repo, '.trust')), false);
   }, { 'package.json': '{}\n' });
 });
+
+test('.trust as a plain file: set, dismiss and candidates decide refuse with a clear message', () => withRepo(({ repo, run }) => {
+  for (const args of [['lessons', 'set', 'frontend-regression', 'screenshot-receipt', '--mode', 'off'],
+    ['lessons', 'dismiss', 'frontend-regression', '--until', '2026-12-31'],
+    ['candidates', 'decide', 'cand-20261126-x', '--accept']]) {
+    const r = run(args);
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /\.trust exists but is not a directory/, args.join(' '));
+    assert.doesNotMatch(r.stderr, /\n\s+at /, 'no stack trace');
+  }
+  assert.equal(fs.readFileSync(path.join(repo, '.trust'), 'utf8'), 'not a dir\n');
+}, { 'trust.config.json': '{}\n', 'package.json': '{}\n', '.trust': 'not a dir\n' }));
+
+test('lessons verify from a subdirectory checks the repo root', () => withRepo(({ repo }) => {
+  fs.mkdirSync(path.join(repo, '.trust'), { recursive: true });
+  fs.mkdirSync(path.join(repo, 'sub', 'deeper'), { recursive: true });
+  fs.writeFileSync(path.join(repo, SETTINGS_FILE), JSON.stringify({ version: 1, disabled: ['no-such-lesson'] }));
+  const r = spawnSync(process.execPath, [bin, 'lessons', 'verify'], { cwd: path.join(repo, 'sub', 'deeper'), encoding: 'utf8' });
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /no-such-lesson/);
+}));
 
 test('lessons check lists lessons touched this session', () => withRepo(({ repo, run }) => {
   fs.mkdirSync(path.join(repo, '.trust'), { recursive: true });

@@ -94,6 +94,11 @@ test('parseLessonSettings rejects bad fields with the field path', () => {
   rejects({ version: 1, dismissed: { [FR]: '2026/12/01' } }, `dismissed.${FR}`);
   rejects({ version: 1, recordQuote: 'yes' }, 'recordQuote');
   rejects({ version: 1, disabeld: [] }, 'disabeld');
+  // local globs stay inside the repo: no `..` segment, no absolute path.
+  rejects({ version: 1, local: ['.trust/lessons/*.json', '../other/*.json'] }, 'local[1]');
+  rejects({ version: 1, local: ['.trust/../../x/*.json'] }, 'local[0]');
+  rejects({ version: 1, local: ['/etc/*.json'] }, 'local[0]');
+  assert.deepEqual(parseLessonSettings(JSON.stringify({ version: 1, local: ['docs/..lessons/*.json'] }), 'x').local, ['docs/..lessons/*.json']);
 });
 
 test('verify: invalid settings file fails with the field path', () => {

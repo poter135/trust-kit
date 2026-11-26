@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { LessonError } from './schema.mjs';
 
 /**
  * @typedef {{ repoRoot: string, adopted: boolean, dir: string }} Store
@@ -31,10 +32,42 @@ export function resolveStore(cwd) {
   } catch {
     return null;
   }
-  const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
-  // A plain file named `.trust` is not adoption (writing .trust/.session under it would fail).
-  const adopted = fs.existsSync(path.join(repoRoot, 'trust.config.json')) || isDir(path.join(repoRoot, '.trust'));
+  const adopted = isAdopted(repoRoot);
   return { repoRoot, adopted, dir: adopted ? path.join(repoRoot, '.trust') : userStoreDir(repoRoot) };
+}
+
+const isDir = (/** @type {string} */ p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+
+/**
+ * Whether the repo has adopted trust-kit: trust.config.json exists or `.trust` is a directory (a plain file named
+ * `.trust` is not adoption). The one adoption check for hooks and CLI. @param {string} repoRoot @returns {boolean}
+ */
+export function isAdopted(repoRoot) {
+  return fs.existsSync(path.join(repoRoot, 'trust.config.json')) || isDir(path.join(repoRoot, '.trust'));
+}
+
+/**
+ * Throws LessonError (labelled `label`) when `<repoRoot>/.trust` exists but is not a directory.
+ * @param {string} repoRoot @param {string} label
+ */
+export function assertTrustDir(repoRoot, label) {
+  const dir = path.join(repoRoot, '.trust');
+  if (fs.existsSync(dir) && !isDir(dir)) {
+    throw new LessonError('(repo)', `${dir} exists but is not a directory`, 'rename or remove that file, then run `trust-kit init`', label);
+  }
+}
+
+/**
+ * Throws LessonError (labelled `label`) unless the repo has adopted trust-kit and `.trust` (if present) is a directory,
+ * so writers under .trust/ fail with a clear message instead of a file-system error.
+ * @param {string} repoRoot @param {string} label
+ */
+export function requireAdopted(repoRoot, label) {
+  assertTrustDir(repoRoot, label);
+  if (!isAdopted(repoRoot)) {
+    throw new LessonError('(repo)', `${repoRoot} has not adopted trust-kit (no trust.config.json and no .trust/ directory)`,
+      'run `trust-kit init` first, then retry', label);
+  }
 }
 
 /**

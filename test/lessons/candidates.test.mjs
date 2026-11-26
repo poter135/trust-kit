@@ -134,6 +134,20 @@ test('decide writes decision and date', () => withRepo({
     (e) => e instanceof LessonError && /cand-20261126-missing\.json/.test(e.message));
 }));
 
+test('decide rejects an id that is not cand-YYYYMMDD-<slug> before touching the file system', () => withRepo({
+  'trust.config.json': '{}\n',
+  '.trust/x.json': '{"keep":true}\n',
+}, (repo, home) => {
+  for (const id of ['../x', 'cand-20261126-../../x', 'CAND-1']) {
+    assert.throws(() => decideCandidate(repo, id, 'accepted', '2026-11-27'),
+      (e) => e instanceof LessonError && e.field === 'id' && /cand-YYYYMMDD-<slug>/.test(e.message), id);
+  }
+  const r = cli(repo, home, 'candidates', 'decide', '../x', '--accept');
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /: id: /);
+  assert.equal(fs.readFileSync(path.join(repo, '.trust', 'x.json'), 'utf8'), '{"keep":true}\n');
+}));
+
 test('decide refuses in a repo that has not adopted trust-kit', () => withRepo({}, (repo, home) => {
   assert.throws(() => decideCandidate(repo, 'cand-20261126-ui-copy-drift', 'accepted', '2026-11-27'),
     (e) => e instanceof LessonError && /trust-kit init/.test(e.message));

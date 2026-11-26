@@ -6,7 +6,7 @@ import { LAYERS } from '../rules.mjs';
 import { LessonError, SUPERVISIONS } from './schema.mjs';
 import { activeLessons, loadLessonSettings } from './settings.mjs';
 import { readCorrections } from './corrections.mjs';
-import { resolveStore } from './store.mjs';
+import { requireAdopted, resolveStore } from './store.mjs';
 
 export const CANDIDATES_DIR = '.trust/candidates';
 export const CANDIDATE_FORMAT = 'trust-kit/candidate@1';
@@ -151,19 +151,21 @@ export function verifyCandidates({ repoRoot }) {
 
 /**
  * Records the user's decision in `.trust/candidates/<id>.json` (`decision` and `decidedAt`; other fields and their
- * order kept; 2-space indent, trailing newline). Does not draft lesson content. Throws LessonError in a repo that has
- * not adopted trust-kit, for a missing or invalid file, and for an already decided candidate unless `force`.
+ * order kept; 2-space indent, trailing newline). Does not draft lesson content. Throws LessonError for an id that is not
+ * `cand-YYYYMMDD-<slug>` (checked before any path is built), in a repo that has not adopted trust-kit, for a missing
+ * or invalid file, and for an already decided candidate unless `force`.
  * @param {string} repoRoot @param {string} id @param {'accepted' | 'rejected'} decision @param {string} today YYYY-MM-DD
  * @param {{ force?: boolean }} [opts]
  * @returns {string | null} what to do next for an accepted candidate; null for a rejected one
  */
 export function decideCandidate(repoRoot, id, decision, today, { force = false } = {}) {
+  if (typeof id !== 'string' || !ID_RE.test(id)) {
+    throw new LessonError('id', `"${id}" does not match cand-YYYYMMDD-<slug>`, 'pass a candidate id such as cand-20261126-ui-copy-drift',
+      path.join(repoRoot, CANDIDATES_DIR));
+  }
   const rel = `${CANDIDATES_DIR}/${id}.json`;
   const file = path.join(repoRoot, rel);
-  if (!fs.existsSync(path.join(repoRoot, 'trust.config.json')) && !fs.existsSync(path.join(repoRoot, '.trust'))) {
-    throw new LessonError('(repo)', `${repoRoot} has not adopted trust-kit (no trust.config.json and no .trust/)`,
-      'run `trust-kit init` first, then retry', file);
-  }
+  requireAdopted(repoRoot, file);
   if (!DECISIONS.includes(/** @type {any} */ (decision))) throw new LessonError('decision', `unknown value ${JSON.stringify(decision)}`, `use one of: ${DECISIONS.join(', ')}`, rel);
   if (!DATE.test(today)) throw new LessonError('decidedAt', `"${today}" is not a date`, 'pass a date YYYY-MM-DD', rel);
   if (!fs.existsSync(file)) throw new LessonError('id', `no candidate "${id}"`, `check the id; candidates live in ${CANDIDATES_DIR}/<id>.json`, rel);
