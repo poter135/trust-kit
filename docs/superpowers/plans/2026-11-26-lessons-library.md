@@ -1,10 +1,9 @@
 # 經驗庫（Lessons Library）Implementation Plan
 
-> **暫停執行（2026-11-26）：**spec §8.6–8.7 已改為由 pstack `/correct` 負責挖掘，本計畫尚未同步（需加候選檔 `candidates verify` 任務、改 Task 8 未歸類提示、Task 11 skill 與 README 的 pstack 段）。spec 再次核准後更新本計畫才可開工。
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 讓 trust-kit 帶一份「容易犯的錯＋改善方法」經驗庫，以 Claude Code plugin 在任何專案自動提醒、記錄糾正、達門檻時建議調嚴，並能匯出新條目回流。
+**Goal:** 讓 trust-kit 帶一份「容易犯的錯＋改善方法」經驗庫，以 Claude Code plugin 在任何專案自動提醒、記錄糾正、達門檻時建議調嚴，並能匯出新條目回流；找出新一類錯交給 pstack `/correct`（只出報告），trust-kit 以候選檔接收。
 
 **Architecture:** 經驗庫是資料（`lessons/*.json`），邏輯在 `src/lessons/`（解析、專案設定、儲存位置、比對、糾正紀錄、統計），CLI 子指令 `lessons`／`corrections`／`init` 接在 `bin/trust-kit.mjs`。trust-kit repo 根目錄本身就是 Claude Code plugin（`.claude-plugin/`、`hooks/hooks.json`、`skills/`），hook 腳本 `hooks/lessons-hook.mjs` 呼叫同一批模組；picomatch 改為 vendored，git tag 安裝即可運作。
 
@@ -23,6 +22,7 @@
 - 門檻常數：`windowDays` 預設 30、`threshold` 預設 2、放寬觀察期 90 天（條目可覆寫前兩者）。
 - 每個 session、每個條目最多提醒一次。
 - trust-kit 是公開 repo：**push、開 PR、打 tag 前取得使用者同意**。
+- trust-kit 不依賴 pstack 也要完整運作；不 vendored pstack，不推薦 `michael-denyer/pstack-claude`。
 - 版本升為 `0.6.0`。
 
 ## Review Focus
@@ -229,6 +229,7 @@
 - Produces:
   - `lessonStatus({ lessons, settings, corrections, now: Date }): LessonStatus[]`
   - `type LessonStatus = { id, title, confirmedInWindow: number, recentError: boolean, guardian: 'machine'|'reviewer'|'human'|'none', suggestions: { remedy, to }[], relaxable: boolean }`
+  - `unclassifiedCount(corrections): number`：status confirmed 且 lesson 為 null 的筆數（不限窗口）；`lessons status` 在 ≥ 2 時多印一行 spec §8.7 退路文字（「有 N 筆未歸類糾正。可安裝 pstack 的 correct 分析（見 trust-kit README），或請 Claude 依紀錄手動起草候選檔」）。
     - `confirmedInWindow`：status confirmed 且 `at` 在 `now - windowDays` 內。
     - `recentError`：`confirmedInWindow > 0`。
     - `guardian`：有 human 且 mode≠off → `human`；否則有 machine 且 mode=enforce → `machine`；否則有 reviewer 且 mode≠off → `reviewer`；否則 `none`。
@@ -246,6 +247,7 @@
   - `guardian is machine when an enforce machine remedy exists`、`none when all off`。
   - `lessons set writes the file and verify failure exits 1`（未登錄 rule）。
   - `lessons check lists lessons touched this session`（spawn，先寫 session 狀態）。
+  - `two unclassified confirmed corrections print the mining hint`；`one prints nothing`。
 - [ ] **Step 3: 跑** → FAIL。 **Step 4: 實作。** **Step 5: 跑** → PASS；`npm test`。
 - [ ] **Step 6: Commit** `feat(lessons): status, escalation suggestions and lessons CLI`
 
@@ -263,7 +265,7 @@
 - `PreToolUse`：Edit／Write／MultiEdit／NotebookEdit 取檔案路徑 → `edit` 事件；Bash 取 `command` → `command` 事件；觸發且未提醒過 → 注入 `reminderText`（多條串接），記入 `reminded`；Bash 符合時記入 `commands`。
 - `PostToolUse`：Edit 類把 relPath 加入 `touched`、設 `wrote = true`；adopted 時首次寫入呼叫 `ensureGitignore`。
 - `UserPromptSubmit`：`detectCorrection` 成立 → 每個條目 `appendCorrection`（unconfirmed；`unmatched` 時 lesson null），注入「剛記錄了 <id>（<lesson>），請跟使用者確認分類後執行 `trust-kit corrections label …`」，指令以 `node "${CLAUDE_PLUGIN_ROOT}/bin/trust-kit.mjs"` 形式寫出。
-- `SessionStart`：`sessionStart` 條目提醒；`lessonStatus` 有建議時加一行（spec §8.4 範例格式）。
+- `SessionStart`：`sessionStart` 條目提醒；`lessonStatus` 有建議時加一行（spec §8.4 範例格式）；`unclassifiedCount ≥ 2` 時加 §8.7 退路那一行。
 - `resolveStore` 為 null、檔案在 repo 外 → 什麼都不做。
 - `hooks.json` 四個事件各一個 command：`node "${CLAUDE_PLUGIN_ROOT}/hooks/lessons-hook.mjs" <Event>`；PreToolUse／PostToolUse matcher `Edit|Write|MultiEdit|NotebookEdit|Bash`；SessionStart matcher `startup|resume|clear|compact`。
 
@@ -301,19 +303,41 @@
 - [ ] **Step 3: 跑** → FAIL。 **Step 4: 實作。** **Step 5: 跑** → PASS；`npm test`。
 - [ ] **Step 6: Commit** `feat(lessons): init and lesson export for feeding back into trust-kit`
 
-### Task 11: plugin 打包、skill、文件與驗收
+### Task 11: 候選檔 `trust-kit/candidate@1` 與 `candidates` 子指令
+
+**Files:**
+- Create: `src/lessons/candidates.mjs`
+- Modify: `bin/trust-kit.mjs`
+- Test: `test/lessons/candidates.test.mjs`
+
+**Interfaces:**
+- Consumes: `LAYERS`（`src/rules.mjs`）、`activeLessons`（Task 3）、`readCorrections`（Task 7）
+- Produces:
+  - `parseCandidate(text, label): Candidate`（丟 `LessonError`）；欄位照 spec §8.7：`format === 'trust-kit/candidate@1'`、`id` 符合 `^cand-\d{8}-[a-z0-9-]+$`、`source.tool ∈ {'pstack/correct','manual'}`、`occurrences ≥ 2`、`evidence.length ≥ 2`（每筆有 `correction`，或 `session`＋`date`）、`proposed.layer ∈ LAYERS`、`proposed.supervision ∈ {machine,reviewer,human}`、`proposed.condition` 非空、`decision ∈ {null,'accepted','rejected'}`。
+  - `verifyCandidates({ repoRoot }): string[]`：解析 `.trust/candidates/*.json`；另查 `evidence[].correction` 存在於糾正紀錄、`matchesLesson` 不是 null 時必須是現有條目 id。
+  - `decideCandidate(repoRoot, id, decision: 'accepted'|'rejected', today: 'YYYY-MM-DD'): void`：寫回 `decision` 與 `decidedAt`；`accepted` 且 `matchesLesson` 為 null 時印出「請起草專案條目 .trust/lessons/<id>.json」，不自動產生條目內容。
+  - CLI：`trust-kit candidates verify`（問題逐行，exit 1）；`trust-kit candidates decide <id> --accept|--reject`。
+
+- [ ] **Step 1: stub。**
+- [ ] **Step 2: 寫失敗測試**：`parses the spec example`（spec §8.7 JSON，`evidence` 兩筆）；`occurrences 1 is rejected with field path`；`unknown source.tool rejected`；`evidence correction id must exist in corrections log`；`matchesLesson must be an active lesson id`；`decide writes decision and date`；`CLI verify exit 1 lists problems`。
+- [ ] **Step 3: 跑** → FAIL。 **Step 4: 實作。** **Step 5: 跑** → PASS；`npm test`。
+- [ ] **Step 6: Commit** `feat(lessons): candidate format and candidates CLI for mining results`
+
+### Task 12: plugin 打包、skill、文件與驗收
 
 **Files:**
 - Create: `.claude-plugin/plugin.json`（name `trust-kit`、version `0.6.0`）、`.claude-plugin/marketplace.json`（單一 plugin，source `./`）、`skills/trust-lessons/SKILL.md`
-- Modify: `package.json`（version `0.6.0`）、`README.md`（新增「經驗庫」段：安裝 plugin、`.trust/lessons.json` 欄位、子指令、寫檔位置、升級到 0.6.0）
+- Modify: `package.json`（version `0.6.0`）、`README.md`（新增「經驗庫」段：安裝 plugin、`.trust/lessons.json` 欄位、子指令、寫檔位置、升級到 0.6.0；「搭配 pstack」小節：只裝官方 `cursor/plugins` `pstack/` 的 `correct`、**測試過的 pstack commit** 一欄（使用者試用尚未結束時寫「待試用結果」）、升級步驟照 spec §8.7、不推薦 `michael-denyer/pstack-claude`）
 - Test: `test/lessons/acceptance.test.mjs`、`test/lessons/plugin.test.mjs`
 
-SKILL.md 必須寫明（spec §8.2、§8.3）：宣稱完成／push／部署前跑 `lessons check --session <id>`；收到「剛記錄了…」時先問使用者分類再 `corrections label`；使用者明顯在糾正但沒被記到時用 `corrections add`；`corrections.jsonl` 隨下一次 commit 提交；調嚴建議由使用者決定，同意後先實作檢查並登錄 `.trust/rules.json` 再 `lessons set`；回流用 `lessons export`，push 到 trust-kit 前取得使用者同意。指令一律寫成 `node "${CLAUDE_PLUGIN_ROOT}/bin/trust-kit.mjs" …`。
+SKILL.md 必須寫明（spec §8.2、§8.3、§8.7）：挖掘新類別的四步驟（工作樹乾淨才跑 → 呼叫 `/correct` 明確要求只出報告、不改檔不 commit，輸入含糾正紀錄 → 跑完工作樹除報告外有改動就停下回報、不還原 → 每類轉成 `.trust/candidates/<id>.json` 並跑 `candidates verify`，交使用者挑）；沒裝 pstack 時改為手動起草候選檔（`source.tool: manual`）；宣稱完成／push／部署前跑 `lessons check --session <id>`；收到「剛記錄了…」時先問使用者分類再 `corrections label`；使用者明顯在糾正但沒被記到時用 `corrections add`；`corrections.jsonl` 隨下一次 commit 提交；調嚴建議由使用者決定，同意後先實作檢查並登錄 `.trust/rules.json` 再 `lessons set`；回流用 `lessons export`，push 到 trust-kit 前取得使用者同意。指令一律寫成 `node "${CLAUDE_PLUGIN_ROOT}/bin/trust-kit.mjs" …`。
 
 - [ ] **Step 1: 寫失敗測試**：
   - `plugin.json and package.json versions match 0.6.0`；`SKILL.md has name and description frontmatter`。
   - `acceptance: spec §9 scenarios 1–3`：temp web repo（無設定）→ hook PreToolUse 編輯 `src/App.tsx` 得提醒、含四個症狀與「未設定」→ UserPromptSubmit「這頁跑版了」記一筆 → CLI label confirmed 症狀「溢出」→ 再記一筆並 label → 新 session SessionStart 注入含 `screenshot-receipt` 與 `layout-matrix` 的建議 → `lessons set … --mode enforce --rule R1`（rules.json 有 enforced R1）→ `lessons verify` exit 0。
   - `acceptance: spec §9 scenario 5`：enforce 而無 rule → verify exit 1，訊息含缺的規則。
+  - `SKILL.md mentions report-only /correct and manual fallback`：內容含 `/correct`、`只出報告`、`candidates verify`、`manual`。
+  - `README pstack section has the tested commit field`。
 - [ ] **Step 2: 跑** → FAIL。
 - [ ] **Step 3: 補 plugin 檔、SKILL.md、README、版本。**
 - [ ] **Step 4: 跑** `rm -rf node_modules && npm test` → 全 PASS。
