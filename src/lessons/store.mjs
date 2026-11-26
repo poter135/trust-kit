@@ -26,7 +26,7 @@ export function resolveStore(cwd) {
   let repoRoot;
   try {
     const top = execFileSync('git', ['rev-parse', '--show-toplevel'],
-      { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 }).trim();
     if (!top) return null;
     repoRoot = fs.realpathSync(top);
   } catch {

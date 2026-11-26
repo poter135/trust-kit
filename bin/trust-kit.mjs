@@ -266,7 +266,7 @@ const SUBCOMMANDS = {
     },
   },
   init: {
-    desc: `adopt the repo containing --root (default cwd) for lessons: creates .trust/ and ${LESSONS_FILE} (detected stack) when missing, ignores .trust/.session/ in .gitignore, and moves corrections recorded before adoption (~/.trust-kit/repos/<hash>/) into .trust/corrections.jsonl; safe to re-run`,
+    desc: `adopt the repo containing --root (default cwd) for lessons: creates .trust/ and ${LESSONS_FILE} (detected stack) when missing, ignores .trust/.session/ in .gitignore, adds `.trust/corrections.jsonl merge=union` to .gitattributes, and moves corrections recorded before adoption (~/.trust-kit/repos/<hash>/) into .trust/corrections.jsonl; safe to re-run`,
     run(flags) {
       const store = resolveStore(typeof flags.root === 'string' ? flags.root : process.cwd());
       if (!store) throw new UsageError('init: not inside a git repository; run it from the repo to adopt (git init first for a new project)');

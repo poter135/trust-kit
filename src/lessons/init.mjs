@@ -8,7 +8,8 @@ import { assertTrustDir, ensureGitignore, userStoreDir } from './store.mjs';
 
 /**
  * Adopts `repoRoot`: creates `.trust/` and `.trust/lessons.json` (`{ version: 1, stack: <detected>, recordQuote: false }`)
- * when missing — an existing settings file is never overwritten — makes sure .gitignore ignores `.trust/.session/`, and
+ * when missing — an existing settings file is never overwritten — makes sure .gitignore ignores `.trust/.session/` and
+ * .gitattributes has `.trust/corrections.jsonl merge=union` (so two branches appending to the log merge cleanly), and
  * appends the user-level corrections log (written before adoption) to `.trust/corrections.jsonl` verbatim, skipping lines
  * already there (same `id`, or identical text for lines without one), and deletes the source only after the append
  * succeeded. Safe to run again. Throws LessonError when `.trust` is a file or the move fails (the source is then kept).
@@ -31,7 +32,19 @@ export function initProject(repoRoot) {
     created.push(SETTINGS_FILE);
   }
   ensureGitignore({ repoRoot, adopted: true, dir });
+  ensureGitattributes(repoRoot);
   return { created, moved: moveCorrections(path.join(userStoreDir(repoRoot), CORRECTIONS_FILE), path.join(dir, CORRECTIONS_FILE)) };
+}
+
+export const GITATTRIBUTES_LINE = '.trust/corrections.jsonl merge=union';
+
+/** Makes sure <repoRoot>/.gitattributes merges the append-only corrections log as a union (appends once). */
+function ensureGitattributes(/** @type {string} */ repoRoot) {
+  const file = path.join(repoRoot, '.gitattributes');
+  const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  if (text.split(/\r?\n/).some((l) => l.trim().split(/\s+/).join(' ') === GITATTRIBUTES_LINE)) return;
+  const sep = text === '' || text.endsWith('\n') ? '' : '\n';
+  fs.writeFileSync(file, `${text}${sep}${GITATTRIBUTES_LINE}\n`);
 }
 
 /** Identity of a log line: its `id` when it parses to an object with a string id, else its trimmed text. */

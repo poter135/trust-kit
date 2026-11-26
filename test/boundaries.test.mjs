@@ -19,7 +19,7 @@ function walk(dir) {
   });
 }
 
-/** @param {string} root repo root containing src/ (banned strings + import rules) and lessons/ (banned strings) */
+/** @param {string} root repo root containing src/ (banned strings + import rules) and lessons/, hooks/, skills/, bin/, .claude-plugin/ (banned strings) */
 export function findViolations(root) {
   const srcDir = path.join(root, 'src');
   const runnersDir = path.join(srcDir, 'runners');
@@ -27,8 +27,10 @@ export function findViolations(root) {
   const lessonsDir = path.join(root, 'lessons');
   // The one file allowed to hold the banned strings: their definition.
   const bannedFile = path.join(srcDir, 'lessons', 'banned.mjs');
+  // Shipped with the plugin, so held to the same banned strings (no import rules).
+  const shipped = ['hooks', 'skills', 'bin', '.claude-plugin'].flatMap((d) => walk(path.join(root, d)));
   const out = [];
-  for (const file of [...walk(srcDir), ...walk(lessonsDir)]) {
+  for (const file of [...walk(srcDir), ...walk(lessonsDir), ...shipped]) {
     const rel = path.relative(root, file);
     const text = fs.readFileSync(file, 'utf8');
     const inRunners = file.startsWith(runnersDir + path.sep);
@@ -66,7 +68,27 @@ test('checker reports project strings in lessons/ with file and line', () => {
   }
 });
 
-test('src/ and lessons/ respect core boundaries', () => {
+test('checker scans the shipped hooks/, skills/, bin/ and .claude-plugin/ for project strings', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tk-bound-'));
+  try {
+    const files = { 'hooks/h.mjs': 'ok\nconst p = "lib/features";\n', 'skills/s/SKILL.md': 'Vwake\n',
+      'bin/b.mjs': 'functions/src\n', '.claude-plugin/plugin.json': '{ "name": "vwake" }\n', 'docs/free.md': 'Vwake\n' };
+    for (const [rel, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(tmp, rel)), { recursive: true });
+      fs.writeFileSync(path.join(tmp, rel), text);
+    }
+    assert.deepEqual(findViolations(tmp).sort(), [
+      `${path.join('.claude-plugin', 'plugin.json')}:1: contains "vwake" — ${MSG}`,
+      `${path.join('bin', 'b.mjs')}:1: contains "functions/src" — ${MSG}`,
+      `${path.join('hooks', 'h.mjs')}:2: contains "lib/features" — ${MSG}`,
+      `${path.join('skills', 's', 'SKILL.md')}:1: contains "Vwake" — ${MSG}`,
+    ].sort());
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('src/, lessons/ and the shipped plugin files respect core boundaries', () => {
   const v = findViolations(repoRoot);
   assert.deepEqual(v, [], v.join('\n'));
 });

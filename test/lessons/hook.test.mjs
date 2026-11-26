@@ -234,7 +234,8 @@ test('hooks.json commands point to existing files', () => {
     assert.ok(fs.existsSync(file), file);
   }
   assert.equal(cfg.hooks.PreToolUse[0].matcher, 'Edit|Write|MultiEdit|NotebookEdit|Bash');
-  assert.equal(cfg.hooks.PostToolUse[0].matcher, 'Edit|Write|MultiEdit|NotebookEdit|Bash');
+  // PostToolUse only records edits; Bash would spawn node for nothing.
+  assert.equal(cfg.hooks.PostToolUse[0].matcher, 'Edit|Write|MultiEdit|NotebookEdit');
   assert.equal(cfg.hooks.SessionStart[0].matcher, 'startup|resume|clear|compact');
 });
 
@@ -254,6 +255,18 @@ test('SessionStart always names the CLI path, even with nothing else to inject',
     assert.match(context(run('SessionStart', { session_id: 'abc-9', cwd: other, source: 'startup' }, home), 'SessionStart'),
       /^trust-kit CLI：node "[^"]+"（session：abc-9）$/m);
   } finally { fs.rmSync(other, { recursive: true, force: true }); }
+}));
+
+test('SessionStart in an adopted repo with corrections still in the user store suggests trust-kit init', () => withRepo((repo, home) => {
+  const userDir = path.join(home, 'repos', crypto.createHash('sha256').update(repo).digest('hex').slice(0, 16));
+  writeFiles(userDir, { 'corrections.jsonl': `${confirmed(null)}\n` });
+  const text = context(run('SessionStart', { session_id: 's1', cwd: repo, source: 'startup' }, home), 'SessionStart');
+  const hint = text.split('\n').filter((l) => l.includes('lessons init') || l.includes(' init`'));
+  assert.equal(hint.length, 1, text);
+  assert.match(hint[0], /^\[trust-kit 經驗庫\] .*糾正.*`node "[^"]+" init` 移進 \.trust\/corrections\.jsonl$/);
+  // gone once moved.
+  fs.rmSync(path.join(userDir, 'corrections.jsonl'));
+  assert.doesNotMatch(context(run('SessionStart', { session_id: 's2', cwd: repo, source: 'startup' }, home), 'SessionStart'), / init`/);
 }));
 
 test('PostToolUse Bash is a no-op, even outside git', () => {

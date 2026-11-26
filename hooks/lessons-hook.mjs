@@ -154,6 +154,10 @@ function dispatch(event, input, store, ctx, state, sessionId, cwd) {
   }
   const n = L.unclassifiedCount(corrections);
   if (n >= 2) texts.push(`[trust-kit 經驗庫] ${L.unclassifiedHint(n)}`);
+  // Adopted after corrections were recorded in the user store: they stay there until `trust-kit init` moves them in.
+  if (store.adopted && fs.existsSync(path.join(L.userStoreDir(store.repoRoot), L.CORRECTIONS_FILE))) {
+    texts.push(`[trust-kit 經驗庫] 這個 repo 採用前記錄的糾正還在使用者目錄（${L.userStoreDir(store.repoRoot)}），執行 \`${CLI} init\` 移進 .trust/corrections.jsonl`);
+  }
   texts.push(`trust-kit CLI：${CLI}（session：${sessionId}）`);
   return { texts, dirty };
 }

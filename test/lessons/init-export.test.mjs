@@ -80,6 +80,13 @@ test('init twice does not overwrite settings', () => withRepo((repo) => {
   assert.deepEqual(second, { created: [], moved: 0 });
   assert.equal(fs.readFileSync(file, 'utf8'), custom);
   assert.equal(fs.readFileSync(path.join(repo, '.gitignore'), 'utf8').match(/\.trust\/\.session\//g).length, 1);
+  // .gitattributes: the corrections log merges as a union, line added once and existing content kept.
+  const attrs = fs.readFileSync(path.join(repo, '.gitattributes'), 'utf8');
+  assert.equal(attrs, '.trust/corrections.jsonl merge=union\n');
+  fs.writeFileSync(path.join(repo, '.gitattributes'), '*.png binary');
+  initProject(repo);
+  initProject(repo);
+  assert.equal(fs.readFileSync(path.join(repo, '.gitattributes'), 'utf8'), '*.png binary\n.trust/corrections.jsonl merge=union\n');
 }));
 
 test('init outside a git repository exits 1 and writes nothing', () => {
