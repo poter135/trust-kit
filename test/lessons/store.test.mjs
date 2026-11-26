@@ -41,6 +41,16 @@ test('repo with only a .trust/ directory counts as adopted', () => {
   withHome(() => assert.equal(resolveStore(repo)?.adopted, true), repo);
 });
 
+test('a plain file named .trust is not adoption', () => {
+  const repo = makeRepo();
+  commit(repo, { '.trust': 'not a dir\n' });
+  withHome((home) => {
+    const store = resolveStore(repo);
+    assert.equal(store?.adopted, false);
+    assert.ok(store.dir.startsWith(path.join(home, 'repos')));
+  }, repo);
+});
+
 test('non-adopted repo writes nothing inside the repo', () => {
   const repo = makeRepo();
   commit(repo, { 'a.txt': 'a\n' });

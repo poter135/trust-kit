@@ -31,7 +31,9 @@ export function resolveStore(cwd) {
   } catch {
     return null;
   }
-  const adopted = fs.existsSync(path.join(repoRoot, 'trust.config.json')) || fs.existsSync(path.join(repoRoot, '.trust'));
+  const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+  // A plain file named `.trust` is not adoption (writing .trust/.session under it would fail).
+  const adopted = fs.existsSync(path.join(repoRoot, 'trust.config.json')) || isDir(path.join(repoRoot, '.trust'));
   if (adopted) return { repoRoot, adopted, dir: path.join(repoRoot, '.trust') };
   const home = process.env.TRUST_KIT_HOME || path.join(os.homedir(), '.trust-kit');
   const sha16 = crypto.createHash('sha256').update(repoRoot).digest('hex').slice(0, 16);
