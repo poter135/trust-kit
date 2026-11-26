@@ -2,8 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadLibrary, LIBRARY_DIR } from '../../src/lessons/library.mjs';
 
-// "不得" covers spec §6's style-token-ratchet condition ("每檔不得超過基準檔"), copied verbatim.
-const OUTCOME_WORDS = ['即', '不通過', '失敗', '警告', '不得'];
+const OUTCOME_WORDS = ['即', '不通過', '失敗', '警告'];
 
 test('library has the four lessons', () => {
   const ids = loadLibrary(LIBRARY_DIR).map((l) => l.id);
@@ -34,7 +33,7 @@ test('drafted lessons carry the required triggers and remedies', () => {
   const remedy = (id, rid) => by[id]?.remedies.find((r) => r.id === rid);
   const u = by['unverified-done'];
   assert.ok(u, 'unverified-done missing');
-  for (const re of ['^git push\\b', '\\bdeploy\\b', '\\bupload\\b']) assert.ok(u.triggers.commands?.includes(re), re);
+  assert.ok(u.triggers.commands?.includes('^git push\\b'));
   assert.deepEqual([remedy('unverified-done', 'evidence-receipt')?.strength, remedy('unverified-done', 'evidence-receipt')?.supervision,
     remedy('unverified-done', 'evidence-receipt')?.defaultMode], ['structure', 'machine', 'warn']);
   assert.deepEqual([remedy('unverified-done', 'valid-red')?.strength, remedy('unverified-done', 'valid-red')?.supervision,
@@ -50,9 +49,22 @@ test('drafted lessons carry the required triggers and remedies', () => {
   assert.deepEqual(f.triggers.paths?.flutter, ['docs/**', '**/*.md']);
   assert.ok(remedy('stale-facts', 'figure-source') && remedy('stale-facts', 'retired-source-hint'));
   const cjk = /[一-鿿]/;
-  // frontend-regression is spec §6 verbatim (Chinese-only); the three drafted lessons must be bilingual.
-  for (const l of [u, m, f]) {
+  for (const l of Object.values(by)) {
     assert.ok(l.triggers.correctionWords.some((w) => cjk.test(w)), `${l.id}: no Chinese correction word`);
     assert.ok(l.triggers.correctionWords.some((w) => /^[\x20-\x7e]+$/.test(w)), `${l.id}: no English correction word`);
+  }
+});
+
+// Task 6 applies command regexes per segment (split on && || ; | newline, leading VAR= stripped).
+test('unverified-done command triggers fire on deploy/upload/publish actions, not on read-only commands', () => {
+  const u = loadLibrary(LIBRARY_DIR).find((x) => x.id === 'unverified-done');
+  assert.ok(u, 'unverified-done missing');
+  const res = u.triggers.commands.map((s) => new RegExp(s));
+  const hits = (cmd) => res.some((re) => re.test(cmd));
+  for (const cmd of ['firebase deploy --only x', 'npm publish', './scripts/deploy.sh', 'vercel deploy', 'npm run deploy', 'git push origin main']) {
+    assert.ok(hits(cmd), `should match: ${cmd}`);
+  }
+  for (const cmd of ['grep -rn deploy docs/', 'cat docs/deploy.md', 'ls upload/', 'git log --grep deploy', 'rg publish']) {
+    assert.ok(!hits(cmd), `should not match: ${cmd}`);
   }
 });

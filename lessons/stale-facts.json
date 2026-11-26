@@ -8,7 +8,7 @@
       "web": ["docs/**", "**/*.md"],
       "flutter": ["docs/**", "**/*.md"]
     },
-    "correctionWords": ["過時", "舊的", "早就改了", "數字不對", "已經停用", "已退休", "outdated", "stale", "wrong number", "no longer"]
+    "correctionWords": ["過時", "早就改了", "數字不對", "已經停用", "已退休", "outdated", "stale data", "stale number", "wrong number"]
   },
   "symptoms": [
     "把已退休的名冊、表格或文件當成現況引用",

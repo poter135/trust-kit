@@ -4,7 +4,7 @@
   "title": "宣稱完成但沒驗證",
   "when": "push、部署、上傳，或宣稱修好／完成前",
   "triggers": {
-    "commands": ["^git push\\b", "\\bdeploy\\b", "\\bupload\\b", "\\bpublish\\b"],
+    "commands": ["^git push\\b", "^\\s*(?!(?:grep|rg|cat|less|more|head|tail|ls|find|echo|sed|awk|git)(?:\\s|$))(?:\\S+\\s+){0,2}\\S*\\bdeploy\\b", "^\\s*(?!(?:grep|rg|cat|less|more|head|tail|ls|find|echo|sed|awk|git)(?:\\s|$))(?:\\S+\\s+){0,2}\\S*\\bupload\\b", "^\\s*(?!(?:grep|rg|cat|less|more|head|tail|ls|find|echo|sed|awk|git)(?:\\s|$))(?:\\S+\\s+){0,2}\\S*\\bpublish\\b"],
     "correctionWords": ["沒測", "測過嗎", "沒驗證", "真的完成了嗎", "沒走過", "not tested", "did you test", "not verified", "didn't verify"]
   },
   "symptoms": [

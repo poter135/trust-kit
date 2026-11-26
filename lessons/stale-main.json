@@ -6,7 +6,7 @@
   "triggers": {
     "sessionStart": true,
     "commands": ["^git push\\b", "^gh pr merge\\b", "^git merge\\b"],
-    "correctionWords": ["沒同步", "沒 pull", "沒拉最新", "最新的嗎", "沒合回", "合回去了嗎", "not merged", "not synced", "pull first", "behind main"]
+    "correctionWords": ["沒同步", "沒 pull", "沒pull", "沒拉最新", "最新的嗎", "沒合回", "合回去了嗎", "not merged", "not synced", "pull first", "behind main"]
   },
   "symptoms": [
     "沒拉最新的預設分支就開工或做分析，結論建立在舊程式碼上",
@@ -22,16 +22,16 @@
       "condition": "收尾時對本 session 動過的每個分支跑 git merge-base --is-ancestor <分支> origin/<預設分支>；未合入且沒有寫下刻意不合的理由即不通過。",
       "setup": "收尾腳本列出本 session 動過的分支；不合的理由寫在交接紀錄或項目檔" },
     { "id": "receipt-before-merge", "strength": "structure", "supervision": "machine", "defaultMode": "off",
-      "condition": "合併到預設分支前，被合併的 commit 已有證據收據且含端到端測試結果；沒有即不通過。",
+      "condition": "合併到預設分支前，.trust/receipts/<被合併 commit 完整 sha>.json 存在，且其 tests 陣列中至少一筆 kind 為 e2e 的紀錄 exit 0；收據不存在、沒有 e2e 紀錄或 exit 非 0 即不通過。",
       "setup": "與 unverified-done 的 evidence-receipt 共用收據格式，接在合併腳本或 pre-push" },
     { "id": "analysis-commit", "strength": "prose", "supervision": "reviewer", "defaultMode": "off",
-      "condition": "審計、分析或建議類報告開頭寫明分析的 commit sha；缺少，或該 sha 不是當時 origin 預設分支的最新 commit，即警告。",
+      "condition": "審計、分析或建議類報告開頭記錄三項：分析的 commit sha、當時 fetch 到的 origin/<預設分支> sha、fetch 時間；任一缺少，或分析的 sha 不等於記錄的 origin/<預設分支> sha，即警告。",
       "setup": "報告範本加「分析的 commit」欄位" }
   ],
   "escalation": { "windowDays": 30, "threshold": 2,
     "suggest": [
       { "remedy": "merged-check", "to": "enforce" },
-      { "remedy": "receipt-before-merge", "to": "warn", "ifSymptom": "E2E" },
+      { "remedy": "receipt-before-merge", "to": "warn", "ifSymptom": "端到端" },
       { "remedy": "analysis-commit", "to": "warn", "ifSymptom": "分析" }
     ] }
 }
