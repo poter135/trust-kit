@@ -10,14 +10,24 @@ import { makeRepo, commit, git, writeFiles } from '../redgreen/helpers.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const hook = path.join(root, 'hooks', 'lessons-hook.mjs');
-const CMD = 'node "${CLAUDE_PLUGIN_ROOT}/bin/trust-kit.mjs" corrections label';
+const CLI_RE = /node "([^"]+)"/;
+/** The CLI path printed in `text` must be absolute and exist. */
+function cliPath(text) {
+  const m = text.match(CLI_RE);
+  assert.ok(m, text);
+  assert.ok(path.isAbsolute(m[1]), m[1]);
+  assert.ok(fs.existsSync(m[1]), m[1]);
+  return m[1];
+}
 
 /** Runs the hook for `event` with `input` (object → JSON, string → as is). */
 function run(event, input, home) {
+  const env = { ...process.env, TRUST_KIT_HOME: home };
+  delete env.CLAUDE_PLUGIN_ROOT;
   const r = spawnSync(process.execPath, [hook, event], {
     input: typeof input === 'string' ? input : JSON.stringify(input),
     encoding: 'utf8',
-    env: { ...process.env, TRUST_KIT_HOME: home },
+    env,
   });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
@@ -101,6 +111,13 @@ test('broken lessons.json still reminds and appends the settings error line', ()
   const text = context(run('PreToolUse', edit(repo, 'public/a.css'), home), 'PreToolUse');
   assert.match(text, /frontend-regression/);
   assert.match(text.trim().split('\n').at(-1), /^經驗庫設定檔有錯，已改用預設值：.*lessons\.json/);
+  assert.equal(text.match(/經驗庫設定檔有錯/g).length, 1);
+  // once per session: the next reminder in this session has no error line.
+  assert.doesNotMatch(context(run('PreToolUse', bash(repo, 'git push'), home), 'PreToolUse'), /經驗庫設定檔有錯/);
+  // an event with nothing else to say still reports it once in a new session, then stays quiet.
+  const only = context(run('PreToolUse', edit(repo, 'src/util.mjs', 's2'), home), 'PreToolUse');
+  assert.match(only, /^經驗庫設定檔有錯，已改用預設值：/);
+  silent(run('PreToolUse', edit(repo, 'src/util.mjs', 's2'), home));
 }));
 
 test('correction after a frontend edit appends unconfirmed and asks to confirm', () => withRepo((repo, home) => {
@@ -114,7 +131,8 @@ test('correction after a frontend edit appends unconfirmed and asks to confirm',
   assert.equal('quote' in rows[0], false);
   assert.ok(text.includes(rows[0].id), text);
   assert.ok(text.includes('frontend-regression'), text);
-  assert.ok(text.includes(`${CMD} <id> <lesson|none> [--symptom <文字>] [--dismiss]`), text);
+  assert.ok(text.includes('corrections label <id> <lesson|none> [--symptom <文字>] [--dismiss]'), text);
+  assert.equal(cliPath(text), path.join(root, 'bin', 'trust-kit.mjs'));
   // a correction word with nothing triggered is recorded with lesson null.
   const t2 = context(run('UserPromptSubmit', { session_id: 's9', cwd: repo, prompt: 'you did not test, not verified' }, home), 'UserPromptSubmit');
   const row = corrections(path.join(repo, '.trust'))[1];
@@ -132,6 +150,7 @@ test('non-adopted repo: nothing written inside the repo', () => withRepo((repo, 
   context(run('UserPromptSubmit', { session_id: 's1', cwd: repo, prompt: '跑版了' }, home), 'UserPromptSubmit');
   run('SessionStart', { session_id: 's1', cwd: repo, source: 'startup' }, home);
   assert.equal(git(repo, 'status', '--porcelain'), '');
+  assert.equal(fs.existsSync(path.join(repo, '.trust')), false);
   const sha16 = crypto.createHash('sha256').update(repo).digest('hex').slice(0, 16);
   const dir = path.join(home, 'repos', sha16);
   assert.ok(fs.existsSync(path.join(dir, '.session', 's1.json')));
@@ -171,7 +190,8 @@ test('SessionStart with two confirmed corrections mentions the suggestion', () =
   writeFiles(repo, { '.trust/corrections.jsonl': `${confirmed('frontend-regression')}\n${confirmed('frontend-regression', 3)}\n` });
   const text = context(run('SessionStart', { session_id: 's1', cwd: repo, source: 'startup' }, home), 'SessionStart');
   assert.match(text, /30 天內第 2 次：建議 screenshot-receipt 升 enforce/);
-  assert.ok(text.includes('trust-kit lessons status'), text);
+  assert.match(text, /詳見 `node "[^"]+" lessons status`/);
+  cliPath(text);
   assert.doesNotMatch(text, /未歸類/);
   // ≥ 2 unclassified confirmed corrections → the fallback hint line.
   fs.appendFileSync(path.join(repo, '.trust', 'corrections.jsonl'), `${confirmed(null)}\n${confirmed(null)}\n`);
@@ -195,4 +215,21 @@ test('hooks.json commands point to existing files', () => {
   assert.equal(cfg.hooks.PreToolUse[0].matcher, 'Edit|Write|MultiEdit|NotebookEdit|Bash');
   assert.equal(cfg.hooks.PostToolUse[0].matcher, 'Edit|Write|MultiEdit|NotebookEdit|Bash');
   assert.equal(cfg.hooks.SessionStart[0].matcher, 'startup|resume|clear|compact');
+});
+
+test('SessionStart always names the CLI path, even with nothing else to inject', () => withRepo((repo, home) => {
+  writeFiles(repo, { '.trust/lessons.json': JSON.stringify({ version: 1, disabled: ['stale-main'] }) });
+  const text = context(run('SessionStart', { session_id: 's1', cwd: repo, source: 'startup' }, home), 'SessionStart');
+  assert.equal(text, `trust-kit CLI：node ${JSON.stringify(path.join(root, 'bin', 'trust-kit.mjs'))}`);
+  cliPath(text);
+  // resume: reminders already given, the CLI line is still there.
+  assert.match(context(run('SessionStart', { session_id: 's1', cwd: repo, source: 'resume' }, home), 'SessionStart'), /^trust-kit CLI：/);
+}));
+
+test('PostToolUse Bash is a no-op, even outside git', () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tk-nogit-')));
+  try {
+    silent(run('PostToolUse', { session_id: 's1', cwd: dir, tool_name: 'Bash', tool_input: { command: 'git push' } }, dir));
+    assert.deepEqual(fs.readdirSync(dir), []);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
