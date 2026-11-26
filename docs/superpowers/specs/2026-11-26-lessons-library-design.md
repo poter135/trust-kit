@@ -203,7 +203,7 @@ skill 要求 Claude 在宣稱完成、push、部署前執行 `trust-kit lessons 
   {"v":1,"id":"c-20261126-ab12","at":"2026-11-26T21:03:00+08:00","sessionId":"…","lesson":"frontend-regression",
    "status":"unconfirmed","files":["public/style.css"],"symptom":null,"quote":"(≤40 字摘要；recordQuote=false 時省略)"}
   ```
-- 有糾正字但沒有對應條目的改動 → `lesson: null` 照樣記錄（未知類別）。
+- 有糾正字但沒有對應條目的改動 → `lesson: null` 照樣記錄（未知類別），但只在本 session 有活動（改過檔或跑過觸發指令）時記，每個 session 最多一筆，超過 2000 字的訊息（多半是貼上的內容）不記（2026-11-27 最終審查後決定，避免一般對話被當成糾正）。
 - Claude 確認後執行 `trust-kit corrections label <id> <lesson|none> [--symptom <文字>]`，`status` 改為 `confirmed` 或 `dismissed`（誤判）。只有 `confirmed` 計入統計。
 - Claude 也可在使用者沒用關鍵字、但明顯在糾正時，直接 `trust-kit corrections add --lesson <id> --files … --symptom …`（skill 教它這樣做）。
 - 紀錄檔 commit 進專案 repo（多帳號、多 session 共享；只追加不改寫，`label` 以追加一筆 `{"ref":"<id>","status":…}` 表示，避免合併衝突）。
