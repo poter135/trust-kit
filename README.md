@@ -64,6 +64,7 @@ trust-kit evidence --item <id> --run <GitHub Actions run id 或網址> [--screen
 - 項目有 `app`／`web` 時還要截圖證據（`screens collect` 產生、commit 相同、雜湊相符）。`screens collect` 也收文字讀回檔（`.txt`、`.log`，例如 E2E 跑完的 emulator 讀回），一樣記雜湊、事後被改會被抓到；但只有截圖／錄影（`.png .jpg .jpeg .webp .mp4 .mov`）算數，只有文字讀回的目錄仍不完整。
 - 證據包格式 `trust-kit/evidence@2`：`redGreen` 記 run id、repo、run 網址（取自 GitHub API），`tests` 記每個測試的 base／head 結果。
 - 證據包另記 `redGreen.base`（CI 判定用的 merge-base）與 `screensDir`（repo 內相對路徑），審查包重新驗證時使用。
+- 證據包的 `unlistedRedGreen` 列出 CI 報告中紅轉綠、但這個項目沒有列出的測試（只是提醒，不影響完整與否）；審查包把「沒有任何項目列出」的這類測試列在「紅轉綠但沒有列進任何項目的測試」一節，例如審查後才新增、忘了補進項目的測試。
 - 限制：一個 PR 若同時修改 workflow 讓它上傳假的 artifact，該 run 仍是「這個 repo 的 run」；`.github/workflows/**` 一律屬於受保護路徑，會在審查包標出，但不會被擋下（結構性修正在第三階段）。
 
 ### packet／approve／check-approval（審查包與核准）

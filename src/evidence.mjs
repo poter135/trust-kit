@@ -26,7 +26,10 @@ export const EVIDENCE_SCHEMA = 'trust-kit/evidence@2';
  *   redGreen: { verdict: string|null, ciRunUrl: string|null, runId: string|null, repo: string|null, head: string|null, base: string|null },
  *   screensDir?: string,
  *   tests: ItemTestResult[],
- *   screens?: import('./screens.mjs').ScreensManifest, checks: Check[], complete: boolean, missing: string[] }} EvidenceBundle
+ *   screens?: import('./screens.mjs').ScreensManifest, checks: Check[], complete: boolean, missing: string[],
+ *   unlistedRedGreen: { runnerId: string, file: string, name: string }[] }} EvidenceBundle
+ *   `unlistedRedGreen`: red→green rows in the CI report that this item's tests do not name (informational: e.g. a test
+ *   added after review that belongs in some item); the packet lists those no item in it names.
  *   `redGreen.ciRunUrl` comes from the GitHub API (the run's html_url), never from the report file.
  */
 
@@ -160,6 +163,19 @@ function testHint(t) {
   return '';
 }
 
+/**
+ * Red→green rows of the report that none of `tests` names (same runner and file, name matching).
+ * @param {import('./items.mjs').ItemTest[]} tests @param {any} report
+ * @returns {{ runnerId: string, file: string, name: string }[]}
+ */
+export function unlistedRedGreen(tests, report) {
+  const runners = Array.isArray(report?.runners) ? report.runners : [];
+  return runners.flatMap((r) => (Array.isArray(r?.tests) ? r.tests : [])
+    .filter((row) => row && typeof row.file === 'string' && typeof row.name === 'string' && isRedToGreen(row))
+    .filter((row) => !tests.some((t) => t.runnerId === r.id && t.file === row.file && matchesTestName(row.name, t.testName)))
+    .map((row) => ({ runnerId: String(r.id), file: row.file, name: row.name })));
+}
+
 const SHA256 = /^[0-9a-f]{64}$/;
 
 /**
@@ -267,7 +283,8 @@ export async function buildEvidence({ repoRoot, itemId, commit, runId, screensDi
 
   const missing = checks.filter((c) => !c.ok).map((c) => c.detail);
   /** @type {EvidenceBundle} */
-  const bundle = { schema: EVIDENCE_SCHEMA, item, commit: sha, redGreen, tests, checks, complete: missing.length === 0, missing };
+  const bundle = { schema: EVIDENCE_SCHEMA, item, commit: sha, redGreen, tests, checks, complete: missing.length === 0, missing,
+    unlistedRedGreen: unlistedRedGreen(item.tests, report) };
   if (screens) bundle.screens = screens;
   if (screensShown !== undefined) bundle.screensDir = screensShown;
   return bundle;

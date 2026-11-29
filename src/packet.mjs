@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { loadConfig } from './config.mjs';
 import { scrubRepoRoot } from './paths.mjs';
 import { EVIDENCE_SCHEMA } from './evidence.mjs';
+import { matchesTestName } from './redgreen/judge.mjs';
 
 export const PACKETS_DIR = '.trust/packets';
 /** Stage 1 binds approvals to the git head only; batch-write plan hashes arrive in stage 2. */
@@ -108,10 +109,29 @@ export function buildPacket({ repoRoot, base, baseRef = null, head, items, prote
     blocks.push(lines.join('\n'));
   }
 
+  // Red→green tests in the CI reports that no item in this packet names (e.g. added after review): informational,
+  // so the reviewer can ask for them to be listed in an item; they do not flag any entry.
+  const named = (/** @type {{ runnerId: string, file: string, name: string }} */ u) => items.some(({ item }) =>
+    (item.tests ?? []).some((t) => t.runnerId === u.runnerId && t.file === u.file && matchesTestName(u.name, t.testName)));
+  const orphans = new Map();
+  for (const { evidence } of items) {
+    for (const u of Array.isArray(evidence?.unlistedRedGreen) ? evidence.unlistedRedGreen : []) {
+      if (u && typeof u.file === 'string' && typeof u.name === 'string' && !named(u)) orphans.set(`${u.runnerId}\0${u.file}\0${u.name}`, u);
+    }
+  }
+  const orphanSection = orphans.size === 0 ? [] : [
+    '## 紅轉綠但沒有列進任何項目的測試', '',
+    '這些測試在 CI 紅綠燈報告中 behavior_fail → pass，但這份審查包沒有任何項目列出它們（例如審查後才新增的測試）。若它們證明某個項目，請加進該項目的 `tests` 後重跑 evidence 與審查包；不影響核准。', '',
+    ...[...orphans.values()].sort((a, b) => a.file.localeCompare(b.file) || a.name.localeCompare(b.name))
+      .map((u) => `- \`${u.file}\` › ${u.name}（runner ${u.runnerId}）`),
+    '',
+  ];
+
   const markdown = [
     '# 審查包', '', `head：\`${short(head)}\`（${head}）`, '',
     `base：\`${short(base)}\`（${base}）${baseRef ? `＝ merge-base(${baseRef}, head)` : ''}，驗證系統改動從這裡比對`, '',
     '## 需要注意', '', ...(attention.length > 0 ? attention : ['- 無']), '',
+    ...orphanSection,
     blocks.join('\n\n'), '',
   ].join('\n');
   return { id: createHash('sha256').update(markdown).digest('hex').slice(0, 12), markdown, entries, base, baseRef, head };

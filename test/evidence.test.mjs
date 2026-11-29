@@ -429,3 +429,13 @@ test('gap #5: readback text files are hash-checked, but only screenshots/recordi
   assert.equal(edited.complete, false);
   assert.ok(edited.missing.some((s) => s.includes('readback.txt')), edited.missing.join('\n'));
 });
+
+test('gap #4: the bundle lists red→green tests in the CI report that this item does not name', async () => {
+  const { dir, sha } = setup();
+  const extra = { runnerId: 'unit', file: 'test/later.test.mjs', testName: 'added after review' };
+  const stillRed = { runnerId: 'unit', file: 'test/later.test.mjs', testName: 'load only' };
+  const rep = report(sha, { runners: [{ id: 'unit', tests: [row('behavior_fail', 'pass'), row('behavior_fail', 'pass', extra), row('load_fail', 'pass', stillRed)] }] });
+  const b = await buildEvidence({ repoRoot: dir, itemId: 'backend', commit: sha, ...ci(sha, rep) });
+  assert.equal(b.complete, true, b.missing.join('\n'));
+  assert.deepEqual(b.unlistedRedGreen, [{ runnerId: 'unit', file: 'test/later.test.mjs', name: 'added after review' }]);
+});

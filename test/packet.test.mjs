@@ -232,3 +232,24 @@ test('CLI packet re-verifies evidence from the CI run: a real run proving the it
   const side = runPacket(dir, env);
   assert.deepEqual(side.entries[0].flagged, []);
 });
+
+test('gap #4: red→green tests that no item in the packet names are listed for the reviewer, without flagging entries', () => {
+  const dir = repo();
+  const b1 = mkItem('B1');
+  const b2 = mkItem('B2');
+  const orphan = { runnerId: 'unit', file: 'test/late.test.mjs', name: 'added after review' };
+  const b2test = { runnerId: 'unit', file: 'test/B2.test.mjs', name: 'B2 works' };
+  const p = buildPacket({ repoRoot: dir, base: BASE, head: HEAD, protectedChanges: [], items: [
+    { item: b1, evidence: mkEvidence(b1, HEAD, { unlistedRedGreen: [orphan, b2test] }) },
+    { item: b2, evidence: mkEvidence(b2, HEAD, { unlistedRedGreen: [orphan] }) },
+  ] });
+  const sec = sections(p.markdown).find((s) => s.includes('沒有列進任何項目'));
+  assert.ok(sec, sections(p.markdown).join('\n'));
+  const body = p.markdown.split(sec)[1].split('\n## ')[0];
+  assert.ok(body.includes('test/late.test.mjs') && body.includes('added after review'), body);
+  assert.ok(!body.includes('B2 works'), body);
+  assert.ok(p.entries.every((e) => e.flagged.length === 0), JSON.stringify(p.entries));
+
+  const clean = buildPacket({ repoRoot: dir, base: BASE, head: HEAD, protectedChanges: [], items: [{ item: b1, evidence: mkEvidence(b1) }] });
+  assert.ok(!clean.markdown.includes('沒有列進任何項目'), clean.markdown);
+});
