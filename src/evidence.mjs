@@ -152,6 +152,11 @@ function testHint(t) {
       + '新模組要拿到紅燈：讓測試透過 base 上已存在的入口（既有模組、CLI、子行程）呼叫新功能，'
       + '或在新模組不存在時讓測試以斷言失敗而不是載入失敗；見 README「新模組（含新的檢查程式）怎麼拿到真的紅燈」。';
   }
+  if (t.base === 'absent' && t.head === 'absent') {
+    return '紅綠燈報告裡沒有這個測試：檢查 file 是否符合該 runner 的 testGlobs、這次改動有沒有新增或修改這個測試檔、'
+      + 'testName 是否與報告中的名稱相同（巢狀用 `describe > test`），以及 runner 的 command 有沒有把它排除'
+      + '（例如 `--exclude-tags golden`、只跑部分目錄）：被排除的測試永遠不會出現在報告裡。';
+  }
   return '';
 }
 

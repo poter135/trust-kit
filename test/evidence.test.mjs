@@ -398,3 +398,14 @@ test('gap #1: an item test that only failed to load on base says why it is no re
   assert.match(m, /新模組/);
   assert.match(m, /README/);
 });
+
+test('gap #5: an item test missing from the report explains it may be excluded by the runner command or misnamed', async () => {
+  const { dir, sha } = setup();
+  const rep = report(sha, { runners: [{ id: 'unit', tests: [row('behavior_fail', 'pass', { ...TEST, testName: 'other' })] }] });
+  const b = await buildEvidence({ repoRoot: dir, itemId: 'backend', commit: sha, ...ci(sha, rep) });
+  const m = b.missing.find((s) => s.includes(TEST.testName));
+  assert.ok(m, b.missing.join('\n'));
+  assert.match(m, /紅綠燈報告裡沒有這個測試/);
+  assert.match(m, /command/);
+  assert.match(m, /testGlobs/);
+});
