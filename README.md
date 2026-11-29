@@ -60,7 +60,7 @@ trust-kit evidence --item <id> --run <GitHub Actions run id 或網址> [--screen
 
 - **只接受 GitHub Actions run 產生的紅綠燈報告**：用 `gh api repos/<origin>/actions/runs/<id>` 查 run，必須是 `origin` 這個 repo、`head_sha` 等於目前 commit、已完成的 `pull_request` run，且其中的 red-green job（名稱 `red-green` 或 `<job> / red-green`）成功（紅綠燈 head_fail、protected 或 ledger verify 失敗的 run 都不算；同一 run 的其他 job 失敗不影響）；再用 `gh run download` 從該 run 下載 `trust-red-green` artifact，報告的 `head` 必須等於目前 commit，`ciRunUrl` 必須等於該 run 的網址。本機檔案一律不收（0.4.0 起沒有 `--red-green`）。需要已登入的 `gh`。
 - **逐項證明**：項目檔 `.trust/items/<id>.json` 要列出證明它的測試 `tests: [{ "runnerId", "file", "testName" }]`。每個測試都要在報告中 `behavior_fail → pass`。`testName` 寫完整名稱，或巢狀名稱尾端的完整段落（node:test 與 Jest 都以 `describe > test` 表示巢狀）；名稱只是字尾相同的兄弟測試不算，對到不只一個測試也不算。整個 PR 的 `valid_red` 不能代替項目自己的紅燈；沒有列 tests 的項目永遠不完整。
-- 項目有 `app`／`web` 時還要截圖證據（`screens collect` 產生、commit 相同、雜湊相符）。
+- 項目有 `app`／`web` 時還要截圖證據（`screens collect` 產生、commit 相同、雜湊相符）。`screens collect` 也收文字讀回檔（`.txt`、`.log`，例如 E2E 跑完的 emulator 讀回），一樣記雜湊、事後被改會被抓到；但只有截圖／錄影（`.png .jpg .jpeg .webp .mp4 .mov`）算數，只有文字讀回的目錄仍不完整。
 - 證據包格式 `trust-kit/evidence@2`：`redGreen` 記 run id、repo、run 網址（取自 GitHub API），`tests` 記每個測試的 base／head 結果。
 - 證據包另記 `redGreen.base`（CI 判定用的 merge-base）與 `screensDir`（repo 內相對路徑），審查包重新驗證時使用。
 - 限制：一個 PR 若同時修改 workflow 讓它上傳假的 artifact，該 run 仍是「這個 repo 的 run」；`.github/workflows/**` 一律屬於受保護路徑，會在審查包標出，但不會被擋下（結構性修正在第三階段）。

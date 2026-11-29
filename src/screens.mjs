@@ -1,10 +1,16 @@
-// Screen evidence: hashes screenshots / recordings in a directory into `<dir>/manifest.json`.
+// Screen evidence: hashes screenshots / recordings (and text readbacks) in a directory into `<dir>/manifest.json`.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 
 export const MANIFEST = 'manifest.json';
 export const MEDIA_EXTS = Object.freeze(['.png', '.jpg', '.jpeg', '.webp', '.mp4', '.mov']);
+/** Text readbacks (e.g. an E2E run's emulator readback): hashed like media, but never count as a screenshot. */
+export const TEXT_EXTS = Object.freeze(['.txt', '.log']);
+const COLLECTED_EXTS = [...MEDIA_EXTS, ...TEXT_EXTS];
+
+/** True for a screenshot or recording (not a text readback). @param {string} rel */
+export const isMedia = (rel) => MEDIA_EXTS.includes(path.extname(rel).toLowerCase());
 
 /** @typedef {{ commit: string, files: { path: string, sha256: string }[] }} ScreensManifest */
 
@@ -23,7 +29,7 @@ function walk(dir) {
 export function collectScreens({ dir, commit }) {
   const files = walk(dir)
     .map((abs) => ({ abs, rel: path.relative(dir, abs).split(path.sep).join('/') }))
-    .filter(({ rel }) => rel !== MANIFEST && MEDIA_EXTS.includes(path.extname(rel).toLowerCase()))
+    .filter(({ rel }) => rel !== MANIFEST && COLLECTED_EXTS.includes(path.extname(rel).toLowerCase()))
     .sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0))
     .map(({ abs, rel }) => ({ path: rel, sha256: createHash('sha256').update(fs.readFileSync(abs)).digest('hex') }));
   /** @type {ScreensManifest} */

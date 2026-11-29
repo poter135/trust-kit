@@ -129,7 +129,7 @@ const SUBCOMMANDS = {
     },
   },
   screens: {
-    desc: '`screens collect --dir <d> --commit <sha>`: hash screenshots/recordings (.png .jpg .jpeg .webp .mp4 .mov) into <d>/manifest.json',
+    desc: '`screens collect --dir <d> --commit <sha>`: hash screenshots/recordings (.png .jpg .jpeg .webp .mp4 .mov) and text readbacks (.txt .log) into <d>/manifest.json; only screenshots/recordings satisfy an app/web item',
     async run(flags, positional) {
       const [action] = positional;
       if (action !== 'collect') throw new UsageError(`screens: ${action ? `unknown action "${action}"` : 'missing action'}; use \`screens collect\``, 2);

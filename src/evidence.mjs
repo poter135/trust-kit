@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { loadConfig } from './config.mjs';
 import { resolveCommit } from './git.mjs';
 import { loadItem } from './items.mjs';
-import { readScreens } from './screens.mjs';
+import { isMedia, readScreens } from './screens.mjs';
 import { displayPath, scrubRepoRoot } from './paths.mjs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -250,9 +250,11 @@ export async function buildEvidence({ repoRoot, itemId, commit, runId, screensDi
     const shown = displayPath(repoRoot, dir);
     screensShown = shown;
     const howTo = `請截圖或錄影後執行 \`trust-kit screens collect --dir ${shown} --commit ${sha}\`，再以 --screens ${shown} 重跑 evidence。`;
-    const n = screens?.files.length ?? 0;
-    check('screens.files', n >= 1, n >= 1 ? `${n} file(s)`
-      : `app／web 項目缺少畫面證據（screens）：${shown} 沒有 manifest.json 或沒有截圖。${howTo}`);
+    const all = screens?.files ?? [];
+    const n = all.filter((f) => typeof f?.path === 'string' && isMedia(f.path)).length;
+    const texts = all.length - n;
+    check('screens.files', n >= 1, n >= 1 ? `${n} file(s)${texts > 0 ? ` + ${texts} text readback(s)` : ''}`
+      : `app／web 項目缺少畫面證據（screens）：${shown} 沒有 manifest.json 或沒有截圖／錄影${texts > 0 ? `（只有 ${texts} 個文字讀回檔，文字讀回不能代替截圖）` : ''}。${howTo}`);
     if (screens) {
       const ok = screens.commit === sha;
       check('screens.commit', ok, ok ? `commit=${short(sha)}`
