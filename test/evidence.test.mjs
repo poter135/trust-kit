@@ -386,3 +386,15 @@ test('F1: a fresh valid collect is still complete', async () => {
   const b = await evidenceFor(dir, sha);
   assert.equal(b.complete, true, b.missing.join('\n'));
 });
+
+test('gap #1: an item test that only failed to load on base says why it is no red and how a new module gets one', async () => {
+  const { dir, sha } = setup();
+  const rep = report(sha, { runners: [{ id: 'unit', tests: [row('load_fail', 'pass')] }] });
+  const b = await buildEvidence({ repoRoot: dir, itemId: 'backend', commit: sha, ...ci(sha, rep) });
+  assert.equal(b.complete, false);
+  const m = b.missing.find((s) => s.includes(TEST.testName));
+  assert.ok(m, b.missing.join('\n'));
+  assert.match(m, /base 上載入失敗/);
+  assert.match(m, /新模組/);
+  assert.match(m, /README/);
+});

@@ -24,9 +24,15 @@ trust-kit red-green --base <rev> --head <rev> [--out <path>]
 - `--out` 寫 JSON 檔，否則 JSON 印到 stdout；一行結論印到 stderr。只有 `head_fail` 或工具錯誤（含 setup 失敗）exit 1。
 - 在 GitHub Actions 裡報告的 `ciRunUrl` 由 `GITHUB_SERVER_URL`／`GITHUB_REPOSITORY`／`GITHUB_RUN_ID` 產生。0.4.0 起**沒有** `--ci-run-url`（傳了直接報錯）：本機報告不能被蓋上 CI 章。
 
-#### 新的檢查程式（new-checker）規則怎麼拿到真的紅燈
+#### 新模組（含新的檢查程式）怎麼拿到真的紅燈
 
-把散文規則改成新的檢查程式時，base 上還沒有那支檢查程式，若測試直接 `import` 它，base 上只會得到 load_fail（`invalid_red`），不算紅燈。正確做法：
+全新的檔案（新模組、新元件、新的檢查程式）在 base 上不存在，測試若直接 `import`／`require` 它，base 上只會得到 load_fail（`invalid_red`；`evidence` 對該測試顯示「base 上載入失敗」），不算紅燈。這是刻意的：「模組不存在」證明不了測試會抓到錯誤的行為。可用的做法：
+
+- **透過既有入口測**：新模組若由既有模組、路由、CLI 或 callable 使用，就讓測試呼叫那個 base 上已存在的入口並斷言新行為（例如「未購買呼叫既有的 callable 拿不到簽名網址」）。base 上入口存在但沒有新行為 → 斷言失敗 → behavior_fail。
+- **新模組不存在時以斷言失敗**：在測試裡先判斷新檔是否存在（或用 `try { require(...) } catch` 拿到 `undefined`），不存在時讓每個測試以斷言失敗（例如 `assert.equal(typeof mod?.render, 'function')`），而不是在檔案頂層 import 失敗。只有被斷言保護的測試算紅燈，所以每個列進項目的測試都要以斷言開頭。
+- 以上都不行時（純內部的新函式、沒有任何既有入口），這個項目對該部分**沒有紅綠燈證據**：測試仍要寫、仍要在 head 通過，但不要列進項目的 `tests`，並在項目的 `acceptance` 或審查說明寫明「新模組 X 無紅燈證據」，讓審查者知道證據包涵蓋的範圍。
+
+把散文規則改成新的檢查程式也是同一個問題：base 上還沒有那支檢查程式。正確做法：
 
 1. 測試先寫在 base 也存在的東西上：讓測試對 **base 上已經違反規則的內容**（真實檔案或固定的樣本）執行檢查，斷言「必須回報這些違規」或「必須拒絕」。
 2. 檢查程式還不存在時，測試要能以**斷言**失敗，而不是載入失敗，例如：

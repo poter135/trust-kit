@@ -142,6 +142,19 @@ function itemTestResults(tests, report) {
   });
 }
 
+/**
+ * Extra explanation for a row that is not red→green, keyed on why. Empty when there is nothing to add.
+ * @param {ItemTestResult} t @returns {string}
+ */
+function testHint(t) {
+  if (t.base === 'load_fail') {
+    return '這個測試在 base 上載入失敗（例如 import 的模組在 base 還不存在），載入失敗不算紅燈。'
+      + '新模組要拿到紅燈：讓測試透過 base 上已存在的入口（既有模組、CLI、子行程）呼叫新功能，'
+      + '或在新模組不存在時讓測試以斷言失敗而不是載入失敗；見 README「新模組（含新的檢查程式）怎麼拿到真的紅燈」。';
+  }
+  return '';
+}
+
 const SHA256 = /^[0-9a-f]{64}$/;
 
 /**
@@ -219,7 +232,7 @@ export async function buildEvidence({ repoRoot, itemId, commit, runId, screensDi
   }
   for (const t of tests) {
     check(`item.test:${t.file}::${t.testName}`, t.ok, t.ok ? `${t.file} › ${t.testName}: behavior_fail → pass`
-      : `項目 ${item.id} 的測試 ${t.file} › ${JSON.stringify(t.testName)}（runner ${t.runnerId}）在紅綠燈報告中不是 behavior_fail → pass（base=${t.base}，head=${t.head}${t.base === 'ambiguous' ? '：名稱對到不只一個測試，請寫完整名稱 `describe > test`' : ''}）。整個 PR 的 valid_red 不能代替這個項目自己的紅燈。`);
+      : `項目 ${item.id} 的測試 ${t.file} › ${JSON.stringify(t.testName)}（runner ${t.runnerId}）在紅綠燈報告中不是 behavior_fail → pass（base=${t.base}，head=${t.head}${t.base === 'ambiguous' ? '：名稱對到不只一個測試，請寫完整名稱 `describe > test`' : ''}）。整個 PR 的 valid_red 不能代替這個項目自己的紅燈。${testHint(t)}`);
   }
 
   /** @type {import('./screens.mjs').ScreensManifest|undefined} */
