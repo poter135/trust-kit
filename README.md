@@ -67,6 +67,29 @@ trust-kit evidence --item <id> --run <GitHub Actions run id 或網址> [--screen
 - 證據包的 `unlistedRedGreen` 列出 CI 報告中紅轉綠、但這個項目沒有列出的測試（只是提醒，不影響完整與否）；審查包把「沒有任何項目列出」的這類測試列在「紅轉綠但沒有列進任何項目的測試」一節，例如審查後才新增、忘了補進項目的測試。
 - 限制：一個 PR 若同時修改 workflow 讓它上傳假的 artifact，該 run 仍是「這個 repo 的 run」；`.github/workflows/**` 一律屬於受保護路徑，會在審查包標出，但不會被擋下（結構性修正在第三階段）。
 
+### 項目檔（`.trust/items/<id>.json`）
+
+```json
+{
+  "id": "S3",
+  "title": "首次上架日期回填",
+  "surfaces": ["functions", "web"],
+  "acceptance": ["新上架的包寫入 firstPublishedAt", "既有包不被覆寫"],
+  "approvals": [
+    { "kind": "deploy-function", "target": "submitPackEdit" },
+    { "kind": "deploy-function", "target": "applySubmission" },
+    { "kind": "hosting", "target": "public/promo-cover.js" }
+  ],
+  "tests": [
+    { "runnerId": "functions", "file": "functions/test/submitPackEdit.test.ts", "testName": "submitPackEdit > writes firstPublishedAt once" }
+  ]
+}
+```
+
+- `approvals` 是陣列，**每個部署目標一筆**：要部署 10 支函式就寫 10 筆 `deploy-function`（target 各為函式名），審查包每筆一個編號，`check-approval --kind deploy-function --target <函式>` 逐支比對；不要把多個目標塞進同一個 target 字串。target 是自由字串，由呼叫 `check-approval` 的部署工具決定格式（函式名、Hosting 站台或檔案、App 版本）。
+- `tests[].testName`：完整名稱，或巢狀名稱尾端的完整段落，巢狀以 `describe > test` 表示（Jest 也一樣，不是以空白連接的 fullName）。不確定時看紅綠燈報告 `runners[].tests[].name`。
+- 紅綠燈報告（`red-green --out` 或 CI artifact 的 `red-green.json`）格式：`{ schema, base, requestedBase, head, verdict, runners: [{ id, tests: [{ file, name, base, head }] }], newlyEnforced, ruleProblems?, generatedAt, ciRunUrl? }`；`base`／`head` 是 `pass`、`behavior_fail`、`load_fail`、`skip` 或 `absent`。
+
 ### packet／approve／check-approval（審查包與核准）
 
 ```sh
