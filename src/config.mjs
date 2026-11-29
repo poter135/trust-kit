@@ -1,6 +1,7 @@
 // Loads and validates <repoRoot>/trust.config.json. Hand-written validation, no schema library.
 import fs from 'node:fs';
 import path from 'node:path';
+import { APPROVAL_KINDS } from './items.mjs';
 
 export const CONFIG_FILE = 'trust.config.json';
 export const ADAPTERS = /** @type {const} */ (['flutter', 'jest', 'node-test']);
@@ -17,10 +18,13 @@ export const ALWAYS_PROTECTED = Object.freeze(['trust.config.json', 'tools/trust
  *   evidence: { outDir: string, screensDir: string }, ledger: { path: string }, itemGate?: ItemGateConfig }} TrustConfig
  *   `defaultBranch` (default "main"): review packets diff from the merge-base of head with this branch
  *   (`origin/<defaultBranch>` when that remote-tracking ref exists, else the local branch).
- * @typedef {{ productPaths: string[], ignorePaths: string[], mode: 'warn'|'enforce' }} ItemGateConfig
+ * @typedef {{ paths: string[], kind: import('./items.mjs').Approval['kind'] }} RequiredApproval
+ * @typedef {{ productPaths: string[], ignorePaths: string[], mode: 'warn'|'enforce', requiredApprovals: RequiredApproval[] }} ItemGateConfig
  *   `itemGate` (optional): a change touching `productPaths` (globs) must add or modify a work item
  *   (`.trust/items/<id>.json`) or add an exemption with a reason; `warn` only reports, `enforce` fails.
  *   `ignorePaths` (optional): globs that never count as product changes (e.g. tests living under a product path).
+ *   `requiredApprovals` (optional): when the change touches `paths`, some item it adds or modifies must list an
+ *   approval of `kind` (e.g. public/** → hosting).
  */
 
 export class TrustConfigError extends Error {
@@ -113,7 +117,16 @@ export function parseConfig(text, file) {
       fail('itemGate.mode', `unknown mode ${JSON.stringify(raw.itemGate.mode)}`, `use one of: ${ITEM_GATE_MODES.join(', ')}`);
     }
     const ignorePaths = raw.itemGate.ignorePaths === undefined ? [] : strArr(raw.itemGate.ignorePaths, 'itemGate.ignorePaths');
-    itemGate = { productPaths, ignorePaths, mode: raw.itemGate.mode };
+    const ra = raw.itemGate.requiredApprovals;
+    const example = 'e.g. "requiredApprovals": [{ "paths": ["public/**"], "kind": "hosting" }]';
+    if (ra !== undefined && !Array.isArray(ra)) fail('itemGate.requiredApprovals', 'must be an array', example);
+    const requiredApprovals = (ra ?? []).map((r, i) => {
+      const at = `itemGate.requiredApprovals[${i}]`;
+      if (!isObj(r)) fail(at, 'must be an object { paths, kind }', example);
+      if (!APPROVAL_KINDS.includes(r.kind)) fail(`${at}.kind`, `unknown kind ${JSON.stringify(r.kind)}`, `use one of: ${APPROVAL_KINDS.join(', ')}`);
+      return { paths: strArr(r.paths, `${at}.paths`, { nonEmpty: true }), kind: r.kind };
+    });
+    itemGate = { productPaths, ignorePaths, mode: raw.itemGate.mode, requiredApprovals };
   }
 
   const defaultBranch = raw.defaultBranch === undefined ? 'main' : str(raw.defaultBranch, 'defaultBranch');

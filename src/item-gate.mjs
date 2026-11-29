@@ -12,10 +12,13 @@ export const EXEMPTIONS_DIR = '.trust/exemptions';
 export const MIN_REASON = 10;
 
 /**
- * @typedef {'not_configured'|'no_product_change'|'item'|'exempt'|'missing'} GateVerdict
+ * @typedef {'not_configured'|'no_product_change'|'item'|'exempt'|'missing'|'missing_approval'} GateVerdict
  * @typedef {{ schema: 'trust-kit/item-gate@1', base: string, head: string, mode: 'warn'|'enforce'|null, verdict: GateVerdict,
- *   productChanges: string[], items: string[], exemptions: { file: string, reason: string }[], problems: string[] }} GateReport
- *   `ok` for the caller: verdict is not `missing`, or mode is `warn`.
+ *   productChanges: string[], items: string[], exemptions: { file: string, reason: string }[], problems: string[],
+ *   missingApprovals: { kind: string, paths: string[] }[] }} GateReport
+ *   `ok` for the caller: verdict is not `missing`/`missing_approval`, or mode is `warn`.
+ *   `missingApprovals`: `itemGate.requiredApprovals` rules whose paths the change touches but that no added or modified
+ *   item lists (only judged when the verdict would otherwise be `item`; an exemption means no item, so no approvals).
  */
 
 /** @param {string} repoRoot @param {string} rev @param {string} file */
@@ -33,7 +36,7 @@ export async function runItemGate({ repoRoot, base, head }) {
   const config = parseConfig((await showFile(repoRoot, baseSha, CONFIG_FILE)).toString('utf8'), `${baseSha.slice(0, 12)}:${CONFIG_FILE}`);
   /** @type {GateReport} */
   const report = { schema: 'trust-kit/item-gate@1', base: baseSha, head: headSha, mode: config.itemGate?.mode ?? null,
-    verdict: 'not_configured', productChanges: [], items: [], exemptions: [], problems: [] };
+    verdict: 'not_configured', productChanges: [], items: [], exemptions: [], problems: [], missingApprovals: [] };
   if (!config.itemGate) return report;
 
   const inProduct = picomatch(config.itemGate.productPaths, { dot: true });
@@ -44,10 +47,14 @@ export async function runItemGate({ repoRoot, base, head }) {
   // Only files this change adds or modifies count; a deletion or a file already on base proves nothing about it.
   const touched = changes.filter((c) => c.status === 'A' || c.status === 'M').map((c) => c.path).sort();
 
+  /** @type {Set<string>} approval kinds listed by the items this change adds or modifies */
+  const listedKinds = new Set();
   for (const p of touched.filter((f) => path.posix.dirname(f) === ITEMS_DIR && f.endsWith('.json'))) {
     const id = path.posix.basename(p, '.json');
     try {
-      report.items.push(validateItem(await readJsonAt(repoRoot, headSha, p), id, p).id);
+      const it = validateItem(await readJsonAt(repoRoot, headSha, p), id, p);
+      report.items.push(it.id);
+      for (const a of it.approvals) listedKinds.add(a.kind);
     } catch (e) {
       report.problems.push(e instanceof ItemError ? e.message : `${p}: invalid JSON (${e.message})`);
     }
@@ -64,11 +71,20 @@ export async function runItemGate({ repoRoot, base, head }) {
   }
 
   if (report.productChanges.length === 0) report.verdict = 'no_product_change';
-  else if (report.items.length > 0) report.verdict = 'item';
+  else if (report.items.length > 0) {
+    const changed = [...new Set(changes.map((c) => c.path).filter((p) => !ignored(p)))].sort();
+    for (const rule of config.itemGate.requiredApprovals) {
+      if (listedKinds.has(rule.kind)) continue;
+      const hit = picomatch(rule.paths, { dot: true });
+      const paths = changed.filter((p) => hit(p));
+      if (paths.length > 0) report.missingApprovals.push({ kind: rule.kind, paths });
+    }
+    report.verdict = report.missingApprovals.length > 0 ? 'missing_approval' : 'item';
+  }
   else if (report.exemptions.length > 0) report.verdict = 'exempt';
   else report.verdict = 'missing';
   return report;
 }
 
 /** @param {GateReport} r */
-export const gateOk = (r) => r.verdict !== 'missing' || r.mode === 'warn';
+export const gateOk = (r) => (r.verdict !== 'missing' && r.verdict !== 'missing_approval') || r.mode === 'warn';
