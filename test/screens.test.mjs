@@ -21,14 +21,25 @@ test('collectScreens returns a stable sha256 for the same image and writes manif
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')), a);
 });
 
-test('collectScreens ignores manifest.json and non-media files and sorts by path, recursing', () => {
+test('collectScreens ignores manifest.json and other files and sorts by path, recursing', () => {
   const dir = tmpDir();
   fs.mkdirSync(path.join(dir, 'sub'));
   fs.writeFileSync(path.join(dir, 'b.jpg'), 'b');
   fs.writeFileSync(path.join(dir, 'a.webp'), 'a');
   fs.writeFileSync(path.join(dir, 'sub', 'c.mp4'), 'c');
-  fs.writeFileSync(path.join(dir, 'notes.txt'), 'x');
+  fs.writeFileSync(path.join(dir, 'notes.md'), 'x');
+  fs.writeFileSync(path.join(dir, 'data.json'), '{}');
   fs.writeFileSync(path.join(dir, 'manifest.json'), '{}');
   const m = collectScreens({ dir, commit: SHA });
   assert.deepEqual(m.files.map((f) => f.path), ['a.webp', 'b.jpg', 'sub/c.mp4']);
+});
+
+test('gap #5: collectScreens also hashes text readbacks (.txt, .log) so E2E readback content is evidence too', () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'home.png'), 'png');
+  fs.writeFileSync(path.join(dir, 'readback-company.txt'), 'companies/c1: {"name":"Acme"}\n');
+  fs.writeFileSync(path.join(dir, 'e2e.log'), 'ok\n');
+  const m = collectScreens({ dir, commit: SHA });
+  assert.deepEqual(m.files.map((f) => f.path), ['e2e.log', 'home.png', 'readback-company.txt']);
+  assert.equal(m.files[2].sha256, createHash('sha256').update('companies/c1: {"name":"Acme"}\n').digest('hex'));
 });

@@ -70,7 +70,7 @@ const SUBCOMMANDS = {
     },
   },
   'item-gate': {
-    desc: `a change touching itemGate.productPaths must add/modify a valid ${ITEMS_DIR}/<id>.json or add ${EXEMPTIONS_DIR}/<name>.json { "reason" } (--base <rev> --head <rev> [--out <path>]); config is read from the merge-base; exit 1 only when missing and mode is enforce`,
+    desc: `a change touching itemGate.productPaths must add/modify a valid ${ITEMS_DIR}/<id>.json or add ${EXEMPTIONS_DIR}/<name>.json { "reason" } (--base <rev> --head <rev> [--out <path>]); itemGate.requiredApprovals: such an item must list the approval kind its paths need; config is read from the merge-base; exit 1 only when missing/missing_approval and mode is enforce`,
     async run(flags) {
       for (const f of ['base', 'head']) {
         if (typeof flags[f] !== 'string') throw new UsageError(`item-gate: missing --${f} <rev>`);
@@ -91,10 +91,13 @@ const SUBCOMMANDS = {
         missing: `item-gate: ${r.mode === 'warn' ? 'WARN' : 'FAIL'}, product paths changed (${r.productChanges.slice(0, 5).join(', ')}${r.productChanges.length > 5 ? ', …' : ''}) `
           + `but no work item was added or modified. Fix: add or update ${ITEMS_DIR}/<id>.json, or, when no item is needed, `
           + `add ${EXEMPTIONS_DIR}/<name>.json with { "reason": "why no item is needed" }`,
+        missing_approval: `item-gate: ${r.mode === 'warn' ? 'WARN' : 'FAIL'}, item(s) ${r.items.join(', ')} list no approval of a kind this change needs: `
+          + (r.missingApprovals ?? []).map((m) => `${m.kind} (${m.paths.slice(0, 5).join(', ')}${m.paths.length > 5 ? ', …' : ''})`).join('; ')
+          + `. Fix: add { "kind": "<kind>", "target": "<what is deployed>" } to the item's approvals (itemGate.requiredApprovals)`,
       };
       console.error(lines[r.verdict]);
-      if (r.verdict === 'missing' && process.env.GITHUB_ACTIONS === 'true') {
-        console.log(`::${ok ? 'warning' : 'error'}::${lines.missing}`);
+      if ((r.verdict === 'missing' || r.verdict === 'missing_approval') && process.env.GITHUB_ACTIONS === 'true') {
+        console.log(`::${ok ? 'warning' : 'error'}::${lines[r.verdict]}`);
       }
       return ok ? 0 : 1;
     },
@@ -335,7 +338,7 @@ const SUBCOMMANDS = {
     },
   },
   screens: {
-    desc: '`screens collect --dir <d> --commit <sha>`: hash screenshots/recordings (.png .jpg .jpeg .webp .mp4 .mov) into <d>/manifest.json',
+    desc: '`screens collect --dir <d> --commit <sha>`: hash screenshots/recordings (.png .jpg .jpeg .webp .mp4 .mov) and text readbacks (.txt .log) into <d>/manifest.json; only screenshots/recordings satisfy an app/web item',
     async run(flags, positional) {
       const [action] = positional;
       if (action !== 'collect') throw new UsageError(`screens: ${action ? `unknown action "${action}"` : 'missing action'}; use \`screens collect\``, 2);

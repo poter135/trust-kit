@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { loadConfig } from './config.mjs';
 import { resolveCommit } from './git.mjs';
 import { loadItem } from './items.mjs';
-import { readScreens } from './screens.mjs';
+import { isMedia, readScreens } from './screens.mjs';
 import { displayPath, scrubRepoRoot } from './paths.mjs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -26,7 +26,10 @@ export const EVIDENCE_SCHEMA = 'trust-kit/evidence@2';
  *   redGreen: { verdict: string|null, ciRunUrl: string|null, runId: string|null, repo: string|null, head: string|null, base: string|null },
  *   screensDir?: string,
  *   tests: ItemTestResult[],
- *   screens?: import('./screens.mjs').ScreensManifest, checks: Check[], complete: boolean, missing: string[] }} EvidenceBundle
+ *   screens?: import('./screens.mjs').ScreensManifest, checks: Check[], complete: boolean, missing: string[],
+ *   unlistedRedGreen: { runnerId: string, file: string, name: string }[] }} EvidenceBundle
+ *   `unlistedRedGreen`: red→green rows in the CI report that this item's tests do not name (informational: e.g. a test
+ *   added after review that belongs in some item); the packet lists those no item in it names.
  *   `redGreen.ciRunUrl` comes from the GitHub API (the run's html_url), never from the report file.
  */
 
@@ -142,6 +145,37 @@ function itemTestResults(tests, report) {
   });
 }
 
+/**
+ * Extra explanation for a row that is not red→green, keyed on why. Empty when there is nothing to add.
+ * @param {ItemTestResult} t @returns {string}
+ */
+function testHint(t) {
+  if (t.base === 'load_fail') {
+    return '這個測試在 base 上載入失敗（例如 import 的模組在 base 還不存在），載入失敗不算紅燈。'
+      + '新模組要拿到紅燈：讓測試透過 base 上已存在的入口（既有模組、CLI、子行程）呼叫新功能，'
+      + '或在新模組不存在時讓測試以斷言失敗而不是載入失敗；見 README「新模組（含新的檢查程式）怎麼拿到真的紅燈」。';
+  }
+  if (t.base === 'absent' && t.head === 'absent') {
+    return '紅綠燈報告裡沒有這個測試：檢查 file 是否符合該 runner 的 testGlobs、這次改動有沒有新增或修改這個測試檔、'
+      + 'testName 是否與報告中的名稱相同（巢狀用 `describe > test`），以及 runner 的 command 有沒有把它排除'
+      + '（例如 `--exclude-tags golden`、只跑部分目錄）：被排除的測試永遠不會出現在報告裡。';
+  }
+  return '';
+}
+
+/**
+ * Red→green rows of the report that none of `tests` names (same runner and file, name matching).
+ * @param {import('./items.mjs').ItemTest[]} tests @param {any} report
+ * @returns {{ runnerId: string, file: string, name: string }[]}
+ */
+export function unlistedRedGreen(tests, report) {
+  const runners = Array.isArray(report?.runners) ? report.runners : [];
+  return runners.flatMap((r) => (Array.isArray(r?.tests) ? r.tests : [])
+    .filter((row) => row && typeof row.file === 'string' && typeof row.name === 'string' && isRedToGreen(row))
+    .filter((row) => !tests.some((t) => t.runnerId === r.id && t.file === row.file && matchesTestName(row.name, t.testName)))
+    .map((row) => ({ runnerId: String(r.id), file: row.file, name: row.name })));
+}
+
 const SHA256 = /^[0-9a-f]{64}$/;
 
 /**
@@ -219,7 +253,7 @@ export async function buildEvidence({ repoRoot, itemId, commit, runId, screensDi
   }
   for (const t of tests) {
     check(`item.test:${t.file}::${t.testName}`, t.ok, t.ok ? `${t.file} › ${t.testName}: behavior_fail → pass`
-      : `項目 ${item.id} 的測試 ${t.file} › ${JSON.stringify(t.testName)}（runner ${t.runnerId}）在紅綠燈報告中不是 behavior_fail → pass（base=${t.base}，head=${t.head}${t.base === 'ambiguous' ? '：名稱對到不只一個測試，請寫完整名稱 `describe > test`' : ''}）。整個 PR 的 valid_red 不能代替這個項目自己的紅燈。`);
+      : `項目 ${item.id} 的測試 ${t.file} › ${JSON.stringify(t.testName)}（runner ${t.runnerId}）在紅綠燈報告中不是 behavior_fail → pass（base=${t.base}，head=${t.head}${t.base === 'ambiguous' ? '：名稱對到不只一個測試，請寫完整名稱 `describe > test`' : ''}）。整個 PR 的 valid_red 不能代替這個項目自己的紅燈。${testHint(t)}`);
   }
 
   /** @type {import('./screens.mjs').ScreensManifest|undefined} */
@@ -232,9 +266,11 @@ export async function buildEvidence({ repoRoot, itemId, commit, runId, screensDi
     const shown = displayPath(repoRoot, dir);
     screensShown = shown;
     const howTo = `請截圖或錄影後執行 \`trust-kit screens collect --dir ${shown} --commit ${sha}\`，再以 --screens ${shown} 重跑 evidence。`;
-    const n = screens?.files.length ?? 0;
-    check('screens.files', n >= 1, n >= 1 ? `${n} file(s)`
-      : `app／web 項目缺少畫面證據（screens）：${shown} 沒有 manifest.json 或沒有截圖。${howTo}`);
+    const all = screens?.files ?? [];
+    const n = all.filter((f) => typeof f?.path === 'string' && isMedia(f.path)).length;
+    const texts = all.length - n;
+    check('screens.files', n >= 1, n >= 1 ? `${n} file(s)${texts > 0 ? ` + ${texts} text readback(s)` : ''}`
+      : `app／web 項目缺少畫面證據（screens）：${shown} 沒有 manifest.json 或沒有截圖／錄影${texts > 0 ? `（只有 ${texts} 個文字讀回檔，文字讀回不能代替截圖）` : ''}。${howTo}`);
     if (screens) {
       const ok = screens.commit === sha;
       check('screens.commit', ok, ok ? `commit=${short(sha)}`
@@ -247,7 +283,8 @@ export async function buildEvidence({ repoRoot, itemId, commit, runId, screensDi
 
   const missing = checks.filter((c) => !c.ok).map((c) => c.detail);
   /** @type {EvidenceBundle} */
-  const bundle = { schema: EVIDENCE_SCHEMA, item, commit: sha, redGreen, tests, checks, complete: missing.length === 0, missing };
+  const bundle = { schema: EVIDENCE_SCHEMA, item, commit: sha, redGreen, tests, checks, complete: missing.length === 0, missing,
+    unlistedRedGreen: unlistedRedGreen(item.tests, report) };
   if (screens) bundle.screens = screens;
   if (screensShown !== undefined) bundle.screensDir = screensShown;
   return bundle;
