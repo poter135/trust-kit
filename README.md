@@ -238,6 +238,11 @@ npm test
 
 - 新增經驗庫：Claude Code plugin（`.claude-plugin/`、`hooks/`、`skills/trust-lessons/`）與子指令 `init`、`lessons`、`corrections`、`candidates`，見上方「經驗庫」。不裝 plugin、不跑新子指令時，既有子指令行為不變。
 - `.trust/lessons.json` 加入自動受保護路徑：之後改它的 PR 會在審查包標出。
+- 同版併入 Vwake 試用缺口修正（PR #2）：
+  - 新設定 `itemGate.requiredApprovals`（可選）：改動碰到指定路徑而項目沒列對應核准種類時，判定為 `missing_approval`。不設就沒有影響。
+  - `screens collect` 也收 `.txt`／`.log` 文字讀回檔並比對雜湊，但不算截圖。
+  - 證據會說明「base 載不到的新模組不算紅燈」，也會說明項目的測試為什麼不在紅綠報告裡。
+  - 審查包會列出紅轉綠、但沒有被任何項目點名的測試。
 - 專案把 `tools/trust-kit.version` 與 reusable workflow 一起升到 `v0.6.0`；要啟用提醒與紀錄另外安裝 plugin（使用者層級），要把紀錄放進 repo 則在專案跑一次 `trust-kit init` 並 commit `.trust/`。
 
 ## 升級到 0.5.0
