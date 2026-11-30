@@ -24,9 +24,15 @@ trust-kit red-green --base <rev> --head <rev> [--out <path>]
 - `--out` 寫 JSON 檔，否則 JSON 印到 stdout；一行結論印到 stderr。只有 `head_fail` 或工具錯誤（含 setup 失敗）exit 1。
 - 在 GitHub Actions 裡報告的 `ciRunUrl` 由 `GITHUB_SERVER_URL`／`GITHUB_REPOSITORY`／`GITHUB_RUN_ID` 產生。0.4.0 起**沒有** `--ci-run-url`（傳了直接報錯）：本機報告不能被蓋上 CI 章。
 
-#### 新的檢查程式（new-checker）規則怎麼拿到真的紅燈
+#### 新模組（含新的檢查程式）怎麼拿到真的紅燈
 
-把散文規則改成新的檢查程式時，base 上還沒有那支檢查程式，若測試直接 `import` 它，base 上只會得到 load_fail（`invalid_red`），不算紅燈。正確做法：
+全新的檔案（新模組、新元件、新的檢查程式）在 base 上不存在，測試若直接 `import`／`require` 它，base 上只會得到 load_fail（`invalid_red`；`evidence` 對該測試顯示「base 上載入失敗」），不算紅燈。這是刻意的：「模組不存在」證明不了測試會抓到錯誤的行為。可用的做法：
+
+- **透過既有入口測**：新模組若由既有模組、路由、CLI 或 callable 使用，就讓測試呼叫那個 base 上已存在的入口並斷言新行為（例如「未購買呼叫既有的 callable 拿不到簽名網址」）。base 上入口存在但沒有新行為 → 斷言失敗 → behavior_fail。
+- **新模組不存在時以斷言失敗**：在測試裡先判斷新檔是否存在（或用 `try { require(...) } catch` 拿到 `undefined`），不存在時讓每個測試以斷言失敗（例如 `assert.equal(typeof mod?.render, 'function')`），而不是在檔案頂層 import 失敗。只有被斷言保護的測試算紅燈，所以每個列進項目的測試都要以斷言開頭。
+- 以上都不行時（純內部的新函式、沒有任何既有入口），這個項目對該部分**沒有紅綠燈證據**：測試仍要寫、仍要在 head 通過，但不要列進項目的 `tests`，並在項目的 `acceptance` 或審查說明寫明「新模組 X 無紅燈證據」，讓審查者知道證據包涵蓋的範圍。
+
+把散文規則改成新的檢查程式也是同一個問題：base 上還沒有那支檢查程式。正確做法：
 
 1. 測試先寫在 base 也存在的東西上：讓測試對 **base 上已經違反規則的內容**（真實檔案或固定的樣本）執行檢查，斷言「必須回報這些違規」或「必須拒絕」。
 2. 檢查程式還不存在時，測試要能以**斷言**失敗，而不是載入失敗，例如：
@@ -43,7 +49,8 @@ trust-kit item-gate --base <rev> --head <rev> [--out <path>]
 - merge-base→head 之間有檔案符合 `trust.config.json` 的 `itemGate.productPaths`，就必須**新增或修改**至少一個合法的 `.trust/items/<id>.json`（格式同項目檔；刪除、壞掉的項目檔不算），否則判定 `missing`。
 - 不需要項目的產品改動（例如只改註解、搬檔），改為新增或修改 `.trust/exemptions/<名稱>.json`：`{ "reason": "為什麼不需要項目" }`，理由去空白後至少 10 個字。base 上已經有的豁免檔不算（每次改動都要寫自己的理由）。豁免理由會寫進報告與 CI summary。
 - **設定從 merge-base 讀**，不讀這次改動本身：PR 不能替自己移除 `itemGate` 或把 `enforce` 改成 `warn`；新加的設定合併後才生效。base 沒有 `itemGate` → `not_configured`。
-- 判定：`not_configured`、`no_product_change`、`item`、`exempt`、`missing`。`--out` 寫 JSON 報告（`trust-kit/item-gate@1`）。只有 `missing` 且 `mode: "enforce"` 時 exit 1；`warn` 仍 exit 0。在 GitHub Actions 裡 `missing` 會輸出 `::warning::`（warn）或 `::error::`（enforce）註記。
+- **核准種類**（`itemGate.requiredApprovals`，可選）：`[{ "paths": ["public/**"], "kind": "hosting" }]`。改動碰到 `paths`（`ignorePaths` 除外，不限產品路徑）時，這次新增或修改的項目中至少一個要在 `approvals` 列出該 `kind`，否則判定 `missing_approval`（報告的 `missingApprovals` 列出種類與碰到的檔案）。避免「要部署 Hosting 的項目忘了列 hosting 核准，到審查包才發現無法核准」。只在判定原本會是 `item` 時檢查；豁免（`exempt`）代表沒有項目，不檢查。
+- 判定：`not_configured`、`no_product_change`、`item`、`exempt`、`missing`、`missing_approval`。`--out` 寫 JSON 報告（`trust-kit/item-gate@1`）。只有 `missing`／`missing_approval` 且 `mode: "enforce"` 時 exit 1；`warn` 仍 exit 0。在 GitHub Actions 裡這兩種判定會輸出 `::warning::`（warn）或 `::error::`（enforce）註記。
 - reusable workflow 先跑輕量的 `item-gate` job（不裝 Flutter／專案依賴），不合格時重的 `red-green` job 直接跳過。base 的 trust-kit 版本早於 0.5.0（沒有 item-gate）時略過並在 summary 註明。
 
 ### evidence（證據包）
@@ -54,10 +61,34 @@ trust-kit evidence --item <id> --run <GitHub Actions run id 或網址> [--screen
 
 - **只接受 GitHub Actions run 產生的紅綠燈報告**：用 `gh api repos/<origin>/actions/runs/<id>` 查 run，必須是 `origin` 這個 repo、`head_sha` 等於目前 commit、已完成的 `pull_request` run，且其中的 red-green job（名稱 `red-green` 或 `<job> / red-green`）成功（紅綠燈 head_fail、protected 或 ledger verify 失敗的 run 都不算；同一 run 的其他 job 失敗不影響）；再用 `gh run download` 從該 run 下載 `trust-red-green` artifact，報告的 `head` 必須等於目前 commit，`ciRunUrl` 必須等於該 run 的網址。本機檔案一律不收（0.4.0 起沒有 `--red-green`）。需要已登入的 `gh`。
 - **逐項證明**：項目檔 `.trust/items/<id>.json` 要列出證明它的測試 `tests: [{ "runnerId", "file", "testName" }]`。每個測試都要在報告中 `behavior_fail → pass`。`testName` 寫完整名稱，或巢狀名稱尾端的完整段落（node:test 與 Jest 都以 `describe > test` 表示巢狀）；名稱只是字尾相同的兄弟測試不算，對到不只一個測試也不算。整個 PR 的 `valid_red` 不能代替項目自己的紅燈；沒有列 tests 的項目永遠不完整。
-- 項目有 `app`／`web` 時還要截圖證據（`screens collect` 產生、commit 相同、雜湊相符）。
+- 項目有 `app`／`web` 時還要截圖證據（`screens collect` 產生、commit 相同、雜湊相符）。`screens collect` 也收文字讀回檔（`.txt`、`.log`，例如 E2E 跑完的 emulator 讀回），一樣記雜湊、事後被改會被抓到；但只有截圖／錄影（`.png .jpg .jpeg .webp .mp4 .mov`）算數，只有文字讀回的目錄仍不完整。
 - 證據包格式 `trust-kit/evidence@2`：`redGreen` 記 run id、repo、run 網址（取自 GitHub API），`tests` 記每個測試的 base／head 結果。
 - 證據包另記 `redGreen.base`（CI 判定用的 merge-base）與 `screensDir`（repo 內相對路徑），審查包重新驗證時使用。
+- 證據包的 `unlistedRedGreen` 列出 CI 報告中紅轉綠、但這個項目沒有列出的測試（只是提醒，不影響完整與否）；審查包把「沒有任何項目列出」的這類測試列在「紅轉綠但沒有列進任何項目的測試」一節，例如審查後才新增、忘了補進項目的測試。
 - 限制：一個 PR 若同時修改 workflow 讓它上傳假的 artifact，該 run 仍是「這個 repo 的 run」；`.github/workflows/**` 一律屬於受保護路徑，會在審查包標出，但不會被擋下（結構性修正在第三階段）。
+
+### 項目檔（`.trust/items/<id>.json`）
+
+```json
+{
+  "id": "S3",
+  "title": "首次上架日期回填",
+  "surfaces": ["functions", "web"],
+  "acceptance": ["新上架的包寫入 firstPublishedAt", "既有包不被覆寫"],
+  "approvals": [
+    { "kind": "deploy-function", "target": "submitPackEdit" },
+    { "kind": "deploy-function", "target": "applySubmission" },
+    { "kind": "hosting", "target": "public/promo-cover.js" }
+  ],
+  "tests": [
+    { "runnerId": "functions", "file": "functions/test/submitPackEdit.test.ts", "testName": "submitPackEdit > writes firstPublishedAt once" }
+  ]
+}
+```
+
+- `approvals` 是陣列，**每個部署目標一筆**：要部署 10 支函式就寫 10 筆 `deploy-function`（target 各為函式名），審查包每筆一個編號，`check-approval --kind deploy-function --target <函式>` 逐支比對；不要把多個目標塞進同一個 target 字串。target 是自由字串，由呼叫 `check-approval` 的部署工具決定格式（函式名、Hosting 站台或檔案、App 版本）。
+- `tests[].testName`：完整名稱，或巢狀名稱尾端的完整段落，巢狀以 `describe > test` 表示（Jest 也一樣，不是以空白連接的 fullName）。不確定時看紅綠燈報告 `runners[].tests[].name`。
+- 紅綠燈報告（`red-green --out` 或 CI artifact 的 `red-green.json`）格式：`{ schema, base, requestedBase, head, verdict, runners: [{ id, tests: [{ file, name, base, head }] }], newlyEnforced, ruleProblems?, generatedAt, ciRunUrl? }`；`base`／`head` 是 `pass`、`behavior_fail`、`load_fail`、`skip` 或 `absent`。
 
 ### packet／approve／check-approval（審查包與核准）
 
@@ -91,7 +122,7 @@ trust-kit check-approval --kind <deploy-function|hosting|app-release|batch-write
 ```
 
 - `defaultBranch`（可選，預設 `main`）：審查包 base 用的預設分支。
-- `itemGate`（可選）：`{ "productPaths": ["src/**"], "ignorePaths": ["src/**/*.test.js"], "mode": "warn" | "enforce" }`，見上方 item-gate；`ignorePaths`（可選）裡的檔案永遠不算產品改動（例如放在產品資料夾裡的測試）。建議先 `warn` 一段時間觀察誤判再改 `enforce`。
+- `itemGate`（可選）：`{ "productPaths": ["src/**"], "ignorePaths": ["src/**/*.test.js"], "requiredApprovals": [{ "paths": ["public/**"], "kind": "hosting" }], "mode": "warn" | "enforce" }`，見上方 item-gate；`ignorePaths`（可選）裡的檔案永遠不算產品改動（例如放在產品資料夾裡的測試）。建議先 `warn` 一段時間觀察誤判再改 `enforce`。
 
 - `adapter`：`flutter`、`jest`、`node-test` 之一；`command`（字串陣列）可選。
 - `setup`（可選）：argv 陣列的陣列，例如 `[["npm", "ci"]]`、`[["flutter", "pub", "get"]]`。暫存 worktree 沒有安裝好的依賴，所以 red-green 會在 base 與 head 兩個 checkout 的 `<checkout>/<cwd>` 依序執行（不經 shell），只對有變更測試的 runner 執行，跑完才跑測試。任一指令失敗＝工具錯誤，訊息含 runner id、base／head、指令與 stderr 結尾。

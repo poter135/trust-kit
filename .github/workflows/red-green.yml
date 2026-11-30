@@ -130,6 +130,11 @@ jobs:
               out.push('', '改到產品路徑卻沒有新增或修改項目檔：', ...r.productChanges.slice(0, 20).map((p) => `- \`${p}\``));
               out.push('', '修正：新增或更新 `.trust/items/<id>.json`；不需要項目時新增 `.trust/exemptions/<name>.json`（`{ "reason": "為什麼不需要項目" }`）。');
             }
+            if (r.verdict === 'missing_approval') {
+              out.push('', '項目沒有列出這次改動需要的核准種類（itemGate.requiredApprovals）：',
+                ...(r.missingApprovals ?? []).map((m) => `- \`${m.kind}\`：${m.paths.slice(0, 10).map((p) => `\`${p}\``).join(', ')}`));
+              out.push('', '修正：在項目檔的 `approvals` 加上 `{ "kind": "<種類>", "target": "<部署目標>" }`。');
+            }
             for (const p of r.problems) out.push('', `✗ ${p}`);
           }
           console.log(out.join('\n'));

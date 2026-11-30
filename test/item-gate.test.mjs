@@ -170,3 +170,48 @@ test('item-gate: ignorePaths excludes test files that live under product paths',
   assert.equal(r2.status, 1);
   assert.deepEqual(r2.report?.productChanges, ['app/main.js']);
 });
+
+// gap #4: an item for a change that needs a deploy (e.g. public/ → hosting) could leave out its approvals and nothing
+// noticed until the review packet said "cannot approve".
+const NEEDS_HOSTING = { ...ENFORCE, requiredApprovals: [{ paths: ['app/**'], kind: 'hosting' }] };
+const itemWith = (id, approvals) => JSON.stringify({ ...JSON.parse(item(id)), approvals });
+
+test('gap #4: requiredApprovals — an item for a change under the paths must list that approval kind', () => {
+  const { dir, base } = setup(NEEDS_HOSTING);
+  const head = commit(dir, { 'app/main.js': 'v2\n', '.trust/items/X1.json': item('X1') });
+  const r = gate(dir, base, head);
+  assert.equal(r.status, 1, r.stderr);
+  assert.equal(r.report?.verdict, 'missing_approval');
+  assert.deepEqual(r.report?.missingApprovals, [{ kind: 'hosting', paths: ['app/main.js'] }]);
+  assert.match(r.stderr, /hosting/);
+  assert.match(r.stderr, /approvals/);
+
+  const ok = commit(dir, { '.trust/items/X1.json': itemWith('X1', [{ kind: 'hosting', target: 'site' }]) });
+  const r2 = gate(dir, base, ok);
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.equal(r2.report?.verdict, 'item');
+  assert.deepEqual(r2.report?.missingApprovals, []);
+});
+
+test('gap #4: requiredApprovals — warn mode only warns; paths not touched need nothing', () => {
+  const { dir, base } = setup({ ...NEEDS_HOSTING, mode: 'warn' });
+  const head = commit(dir, { 'app/main.js': 'v2\n', '.trust/items/X1.json': item('X1') });
+  const r = gate(dir, base, head, { GITHUB_ACTIONS: 'true' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.report?.verdict, 'missing_approval');
+  assert.match(r.stdout, /::warning::.*hosting/);
+
+  const { dir: d2, base: b2 } = setup(NEEDS_HOSTING);
+  const r2 = gate(d2, b2, commit(d2, { 'server/src/a.js': 'v1\n', '.trust/items/X1.json': item('X1') }));
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.equal(r2.report?.verdict, 'item');
+});
+
+test('gap #4: requiredApprovals — an unknown kind or empty paths is a config error naming the field', () => {
+  for (const bad of [[{ paths: ['app/**'], kind: 'deploy' }], [{ paths: [], kind: 'hosting' }], 'hosting']) {
+    const { dir, base } = setup({ ...ENFORCE, requiredApprovals: bad });
+    const r = gate(dir, base, commit(dir, { 'app/main.js': 'v2\n' }));
+    assert.equal(r.status, 1, JSON.stringify(bad));
+    assert.match(r.stderr, /itemGate\.requiredApprovals/, JSON.stringify(bad));
+  }
+});

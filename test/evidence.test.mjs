@@ -386,3 +386,56 @@ test('F1: a fresh valid collect is still complete', async () => {
   const b = await evidenceFor(dir, sha);
   assert.equal(b.complete, true, b.missing.join('\n'));
 });
+
+test('gap #1: an item test that only failed to load on base says why it is no red and how a new module gets one', async () => {
+  const { dir, sha } = setup();
+  const rep = report(sha, { runners: [{ id: 'unit', tests: [row('load_fail', 'pass')] }] });
+  const b = await buildEvidence({ repoRoot: dir, itemId: 'backend', commit: sha, ...ci(sha, rep) });
+  assert.equal(b.complete, false);
+  const m = b.missing.find((s) => s.includes(TEST.testName));
+  assert.ok(m, b.missing.join('\n'));
+  assert.match(m, /base 上載入失敗/);
+  assert.match(m, /新模組/);
+  assert.match(m, /README/);
+});
+
+test('gap #5: an item test missing from the report explains it may be excluded by the runner command or misnamed', async () => {
+  const { dir, sha } = setup();
+  const rep = report(sha, { runners: [{ id: 'unit', tests: [row('behavior_fail', 'pass', { ...TEST, testName: 'other' })] }] });
+  const b = await buildEvidence({ repoRoot: dir, itemId: 'backend', commit: sha, ...ci(sha, rep) });
+  const m = b.missing.find((s) => s.includes(TEST.testName));
+  assert.ok(m, b.missing.join('\n'));
+  assert.match(m, /紅綠燈報告裡沒有這個測試/);
+  assert.match(m, /command/);
+  assert.match(m, /testGlobs/);
+});
+
+test('gap #5: readback text files are hash-checked, but only screenshots/recordings satisfy the screens requirement', async () => {
+  const { dir, sha } = setup();
+  writeFiles(dir, { 'only-text/readback.txt': 'doc: ok\n' });
+  collectScreens({ dir: path.join(dir, 'only-text'), commit: sha });
+  const textOnly = await buildEvidence({ repoRoot: dir, itemId: 'fix-login', commit: sha, ...ci(sha, report(sha)), screensDir: path.join(dir, 'only-text') });
+  assert.equal(textOnly.complete, false);
+  assert.ok(textOnly.missing.some((s) => s.includes('截圖')), textOnly.missing.join('\n'));
+
+  writeFiles(dir, { 'both/login.png': 'png', 'both/readback.txt': 'doc: ok\n' });
+  collectScreens({ dir: path.join(dir, 'both'), commit: sha });
+  const both = await buildEvidence({ repoRoot: dir, itemId: 'fix-login', commit: sha, ...ci(sha, report(sha)), screensDir: path.join(dir, 'both') });
+  assert.equal(both.complete, true, both.missing.join('\n'));
+  assert.deepEqual(both.screens.files.map((f) => f.path), ['login.png', 'readback.txt']);
+
+  fs.writeFileSync(path.join(dir, 'both/readback.txt'), 'doc: edited\n');
+  const edited = await buildEvidence({ repoRoot: dir, itemId: 'fix-login', commit: sha, ...ci(sha, report(sha)), screensDir: path.join(dir, 'both') });
+  assert.equal(edited.complete, false);
+  assert.ok(edited.missing.some((s) => s.includes('readback.txt')), edited.missing.join('\n'));
+});
+
+test('gap #4: the bundle lists red→green tests in the CI report that this item does not name', async () => {
+  const { dir, sha } = setup();
+  const extra = { runnerId: 'unit', file: 'test/later.test.mjs', testName: 'added after review' };
+  const stillRed = { runnerId: 'unit', file: 'test/later.test.mjs', testName: 'load only' };
+  const rep = report(sha, { runners: [{ id: 'unit', tests: [row('behavior_fail', 'pass'), row('behavior_fail', 'pass', extra), row('load_fail', 'pass', stillRed)] }] });
+  const b = await buildEvidence({ repoRoot: dir, itemId: 'backend', commit: sha, ...ci(sha, rep) });
+  assert.equal(b.complete, true, b.missing.join('\n'));
+  assert.deepEqual(b.unlistedRedGreen, [{ runnerId: 'unit', file: 'test/later.test.mjs', name: 'added after review' }]);
+});
