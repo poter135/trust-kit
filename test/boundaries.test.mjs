@@ -5,9 +5,9 @@ import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { BANNED } from '../src/lessons/banned.mjs';
 
 const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const BANNED = ['Vwake', 'vwake', 'functions/src', 'lib/features'];
 const MSG = '核心不得依賴轉接層／專案';
 const IMPORT_RE = /(?:\bimport\s*(?:[^'"()]*?\bfrom\s*)?|\bexport\s+[^'"]*?\bfrom\s*|\bimport\s*\(\s*)['"]([^'"]+)['"]/g;
 
@@ -19,22 +19,28 @@ function walk(dir) {
   });
 }
 
-/** @param {string} root repo root containing src/ */
+/** @param {string} root repo root containing src/ (banned strings + import rules) and lessons/, hooks/, skills/, bin/, .claude-plugin/ (banned strings) */
 export function findViolations(root) {
   const srcDir = path.join(root, 'src');
   const runnersDir = path.join(srcDir, 'runners');
   const runnersIndex = path.join(runnersDir, 'index.mjs');
+  const lessonsDir = path.join(root, 'lessons');
+  // The one file allowed to hold the banned strings: their definition.
+  const bannedFile = path.join(srcDir, 'lessons', 'banned.mjs');
+  // Shipped with the plugin, so held to the same banned strings (no import rules).
+  const shipped = ['hooks', 'skills', 'bin', '.claude-plugin'].flatMap((d) => walk(path.join(root, d)));
   const out = [];
-  for (const file of walk(srcDir)) {
+  for (const file of [...walk(srcDir), ...walk(lessonsDir), ...shipped]) {
     const rel = path.relative(root, file);
     const text = fs.readFileSync(file, 'utf8');
     const inRunners = file.startsWith(runnersDir + path.sep);
-    text.split('\n').forEach((line, i) => {
+    if (file !== bannedFile) text.split('\n').forEach((line, i) => {
       for (const s of BANNED) {
         if (line.includes(s)) out.push(`${rel}:${i + 1}: contains "${s}" — ${MSG}`);
       }
     });
-    if (!file.endsWith('.mjs') || inRunners) continue;
+    // Import rules apply to src/ only; lessons/ is data.
+    if (!file.startsWith(srcDir + path.sep) || !file.endsWith('.mjs') || inRunners) continue;
     // Match over the whole text so multi-line import/export-from statements are caught.
     for (const m of text.matchAll(IMPORT_RE)) {
       const spec = m[1];
@@ -49,7 +55,40 @@ export function findViolations(root) {
   return out;
 }
 
-test('src/ respects core boundaries', () => {
+test('checker reports project strings in lessons/ with file and line', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tk-bound-'));
+  try {
+    fs.mkdirSync(path.join(tmp, 'lessons'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'lessons', 'ok.json'), '{ "import": "./runners/jest.mjs" }\n');
+    fs.writeFileSync(path.join(tmp, 'lessons', 'bad.json'), '{\n  "when": "edit lib/features/x"\n}\n');
+    const v = findViolations(tmp);
+    assert.deepEqual(v, [`${path.join('lessons', 'bad.json')}:2: contains "lib/features" — ${MSG}`]);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('checker scans the shipped hooks/, skills/, bin/ and .claude-plugin/ for project strings', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tk-bound-'));
+  try {
+    const files = { 'hooks/h.mjs': 'ok\nconst p = "lib/features";\n', 'skills/s/SKILL.md': 'Vwake\n',
+      'bin/b.mjs': 'functions/src\n', '.claude-plugin/plugin.json': '{ "name": "vwake" }\n', 'docs/free.md': 'Vwake\n' };
+    for (const [rel, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(tmp, rel)), { recursive: true });
+      fs.writeFileSync(path.join(tmp, rel), text);
+    }
+    assert.deepEqual(findViolations(tmp).sort(), [
+      `${path.join('.claude-plugin', 'plugin.json')}:1: contains "vwake" — ${MSG}`,
+      `${path.join('bin', 'b.mjs')}:1: contains "functions/src" — ${MSG}`,
+      `${path.join('hooks', 'h.mjs')}:2: contains "lib/features" — ${MSG}`,
+      `${path.join('skills', 's', 'SKILL.md')}:1: contains "Vwake" — ${MSG}`,
+    ].sort());
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('src/, lessons/ and the shipped plugin files respect core boundaries', () => {
   const v = findViolations(repoRoot);
   assert.deepEqual(v, [], v.join('\n'));
 });
@@ -75,4 +114,25 @@ test('checker reports adapter imports and project strings with file and line', (
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+/** @param {string} root repo root; lists bare (npm) import specifiers in src/, bin/, hooks/ */
+export function findBareImports(root) {
+  const files = ['src', 'bin', 'hooks'].flatMap((d) => walk(path.join(root, d))).filter((f) => f.endsWith('.mjs'));
+  const out = [];
+  for (const file of files) {
+    const text = fs.readFileSync(file, 'utf8');
+    for (const m of text.matchAll(IMPORT_RE)) {
+      const spec = m[1];
+      if (spec.startsWith('node:') || spec.startsWith('.')) continue;
+      const lineNo = text.slice(0, m.index).split('\n').length;
+      out.push(`${path.relative(root, file)}:${lineNo}: ${spec}`);
+    }
+  }
+  return out;
+}
+
+test('src imports no bare npm packages', () => {
+  const v = findBareImports(repoRoot);
+  assert.deepEqual(v, [], v.join('\n'));
 });

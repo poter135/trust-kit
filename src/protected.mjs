@@ -1,7 +1,7 @@
 // Detects changes to the verification system itself: configured protected paths, trust-kit's own files, and the
 // check files of rules that were enforced on the base.
 import path from 'node:path';
-import picomatch from 'picomatch';
+import picomatch from '../vendor/picomatch/index.js';
 import { ALWAYS_PROTECTED, CONFIG_FILE, parseConfig } from './config.mjs';
 import { diffNameStatus, mergeBase, resolveCommit, showFile } from './git.mjs';
 import { RULES_FILE, loadRulesAt } from './rules.mjs';

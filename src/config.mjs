@@ -8,7 +8,8 @@ export const ADAPTERS = /** @type {const} */ (['flutter', 'jest', 'node-test']);
 export const ITEM_GATE_MODES = /** @type {const} */ (['warn', 'enforce']);
 /** Files that guard trust-kit itself; always protected even if the user omits them. */
 /** `.github/workflows/**`: a workflow decides what CI runs and which artifact it uploads, so changing one can forge evidence. */
-export const ALWAYS_PROTECTED = Object.freeze(['trust.config.json', 'tools/trust-kit.version', '.trust/rules.json', '.github/workflows/**']);
+/** `.trust/lessons.json`: remedy modes there claim which checks run, so a PR must not quietly relax them. */
+export const ALWAYS_PROTECTED = Object.freeze(['trust.config.json', 'tools/trust-kit.version', '.trust/rules.json', '.trust/lessons.json', '.github/workflows/**']);
 
 /**
  * @typedef {{ id: string, adapter: 'flutter'|'jest'|'node-test', cwd: string, testGlobs: string[], command?: string[], setup?: string[][] }} RunnerConfig

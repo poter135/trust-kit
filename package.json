@@ -1,6 +1,6 @@
 {
   "name": "trust-kit",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Project-agnostic trust tooling: test-runner adapters, red/green evidence, review packets.",
   "type": "module",
   "bin": {
@@ -13,8 +13,5 @@
     "test": "node --test \"test/**/*.test.mjs\""
   },
   "license": "UNLICENSED",
-  "private": true,
-  "dependencies": {
-    "picomatch": "^4.0.7"
-  }
+  "private": true
 }

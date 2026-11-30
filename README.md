@@ -106,6 +106,101 @@ trust-kit check-approval --kind <deploy-function|hosting|app-release|batch-write
 - 第一階段核准紀錄未綁定 session（哪個對話核准的不記錄、不比對），留待後續階段。
 - 第一階段核准紀錄由 Claude 依使用者在對話中的回覆寫入，只防 commit 漂移、不防偽造；偽造由第三階段身份分離處理。
 
+## 經驗庫（lessons library，0.6.0 起）
+
+讓 Claude 記住容易犯的錯和改善方法：Claude 碰到符合條件的檔案或指令時注入提醒（不阻擋）、使用者糾正時記錄、同類糾正達門檻時建議調嚴檢查。條目在 `lessons/`（前端改壞、未驗證就說完成、落後 main、過期事實），與專案無關。
+
+### 安裝 Claude Code plugin
+
+repo 根目錄就是 plugin 根目錄（`.claude-plugin/plugin.json`、`.claude-plugin/marketplace.json`、`hooks/hooks.json`、`skills/trust-lessons/`），裝在**使用者層級**，所以新專案不寫任何設定就有提醒與紀錄：
+
+```sh
+claude plugin marketplace add poter135/trust-kit   # 或 trust-kit checkout 的本機路徑
+claude plugin install trust-kit@trust-kit
+```
+
+`claude plugin marketplace add` 沒有指定 ref 的選項（2.1.222 的 `--help`），因此會裝 trust-kit repo 的預設分支；裝完用 `claude plugin list` 確認版本是你要的（本版 `0.6.0`），要固定版本可先把 trust-kit checkout 到 tag `v0.6.0`，再以本機路徑 `marketplace add`。
+
+裝完重開 Claude Code。每個 session 開始時（含 resume、compact）hook 會注入一行 `trust-kit CLI：node "<絕對路徑>/bin/trust-kit.mjs"（session：<session id>）`；skill `trust-lessons` 規定 Claude 一律照抄這一行執行 trust-kit 指令，`lessons check --session` 用括號裡的 session id（不在 context 時退回 `$CLAUDE_CODE_SESSION_ID`）（plugin 根目錄的環境變數只在 hook 裡有值，Claude 的 Bash 工具裡沒有）。專案 CI 用的 CLI 仍照原本方式以 git tag 安裝。
+
+### 會發生什麼
+
+- **提醒**：編輯的檔符合條目的 `paths`（依專案 stack），或 Bash 指令符合 `commands`，或 session 開始（`sessionStart` 條目）→ 注入條目的症狀、本專案各改善方法的狀態（`off`／`warn`／`enforce`，沒設定時顯示「未設定（建議 …）」，不在交付清單上的方法在狀態行附上通過條件，供參考）、交付前要做到的通過條件、近 30 天的 confirmed 糾正次數。每個 session 對同一（條目, 觸發種類）只提醒一次，所以開工時的 stale-main 提醒不會吃掉 push 前那次。
+- **指令比對**：Bash 指令先在引號外依 `&&`、`||`、`;`、`|`、換行切段，每段去掉開頭的 `NAME=值` 指派、`sudo` 與 `env` 指令（連同它的 `NAME=值`），並把 `git -C <路徑>`、`git -c <k=v>`、`git --no-pager` 視為 `git`，正規表示式逐段比對（`cd x && git push`、`env FOO=1 git push` 也會觸發）。
+- **記錄糾正**：使用者訊息含條目的 `correctionWords`，且本 session 觸發過該條目 → 記一筆 `unconfirmed`，並請 Claude 跟使用者確認分類（`corrections label`）；有糾正字但沒有對應條目 → 記 `lesson: null`，但只在本 session 有活動（改過檔或跑過觸發指令）時記、每個 session 最多一筆。超過 2000 字的訊息（多半是貼上的內容）一律不記。只有 `confirmed` 計入統計。
+- **調嚴建議**：條目在 `windowDays`（預設 30）天內 confirmed 達 `threshold`（預設 2）次 → SessionStart 注入建議，詳見 `lessons status`；使用者同意後先實作檢查、登錄 `.trust/rules.json`，再 `lessons set`。90 天沒有 confirmed 糾正的條目只在 `lessons status` 列為「可考慮放寬」。
+- **收尾**：skill 要求 Claude 在宣稱完成、push、部署前跑 `lessons check --session <id>`。這是提醒，不是閘門。該 session 沒有任何狀態紀錄時輸出「沒有這個 session 的紀錄：可能尚未編輯或觸發任何條目」，不會當作沒事。
+
+### 寫檔位置
+
+- **已採用 trust-kit 的 repo**（根目錄有 `trust.config.json` 或 `.trust/` 目錄）：糾正紀錄 `.trust/corrections.jsonl`（只追加；`label` 以追加一筆 `{"ref":…}` 表示；由 Claude 隨下一次 commit 提交；兩個分支都追加時 git 會在這個檔衝突，所以 `trust-kit init` 會在 `.gitattributes` 加 `.trust/corrections.jsonl merge=union`，自己採用的 repo 也建議加這行）、session 狀態 `.trust/.session/<session id>.json`（第一次寫入時自動把 `.trust/.session/` 加進 `.gitignore`）。
+- **其他 repo**：repo 裡**不寫任何檔**；寫到 `~/.trust-kit/repos/<repo 根目錄絕對路徑的 sha256 前 16 碼>/`（同樣的檔名）。環境變數 `TRUST_KIT_HOME` 可覆寫 `~/.trust-kit`（測試用）。`trust-kit init` 會把這裡的紀錄搬進 repo；repo 已採用但這裡還有紀錄時，SessionStart 會提醒跑 `init`。
+- 目標檔不在 git repo 裡、或在另一個 repo 裡 → 不提醒、不記錄、不寫檔。
+- `corrections.jsonl` 有半行或壞行時略過並計數，不中斷。
+
+### `.trust/lessons.json`（可選）
+
+```json
+{
+  "version": 1,
+  "stack": ["flutter", "web"],
+  "paths": { "frontend-regression": { "web": ["public/**/*.{html,css,js}"] } },
+  "remedies": { "frontend-regression": { "screenshot-receipt": { "mode": "enforce", "rule": "WA-1" } } },
+  "disabled": [],
+  "dismissed": { "frontend-regression": "2026-12-31" },
+  "recordQuote": false,
+  "local": [".trust/lessons/*.json"]
+}
+```
+
+- 沒有這個檔：`stack` 自動偵測（`pubspec.yaml` → flutter；`package.json` 或 `*.html` → web），全部條目啟用，改善方法都是「未設定」。
+- `stack`：`flutter`／`web`。`paths`：補充條目的觸發路徑（每個 stack 一組 glob，`!` 開頭為排除）。
+- `remedies.<條目>.<改善方法>`：`{ "mode": "off" | "warn" | "enforce", "rule": "<規則 id>" }`；`warn`／`enforce` 必須有 `rule`，且該規則在 `.trust/rules.json` 是 `enforced`（`lessons verify` 檢查）。
+- `disabled`：不適用的條目 id。`dismissed`：使用者拒絕調嚴建議到某日（`lessons dismiss` 寫入）。
+- `recordQuote`：是否在糾正紀錄存使用者原話摘要（≤ 40 字元、先遮蔽看似憑證的字串），**預設 `false`**。
+- `local`：專案自己的條目檔（同 `lessons/` 格式）；repo 相對的 glob，不得是絕對路徑或含 `..`。
+- **任何一個欄位不合法，hook 就對整個檔改用預設值**（仍照常提醒；設定錯誤只在該 session 第一次有 hook 輸出時附在尾端一次，通常就是 SessionStart 那一段）；`lessons verify` 以欄位路徑報出錯誤並 exit 1。
+- 本檔一律是受保護路徑（與 `trust.config.json`、`.trust/rules.json` 相同），改動會在審查包標出。
+
+### 子指令
+
+```sh
+trust-kit init                                    # 採用：建立 .trust/ 與 .trust/lessons.json、.gitignore 加 .trust/.session/、.gitattributes 加 corrections.jsonl merge=union、搬入採用前的紀錄；可重跑
+trust-kit lessons verify                          # 檢查 .trust/lessons.json（條目／方法存在；warn/enforce 指向 enforced 規則）；有問題 exit 1
+trust-kit lessons status [--json]                 # 各條目 confirmed 次數、把關者、調嚴／放寬建議、未歸類筆數
+trust-kit lessons set <條目> <方法> --mode off|warn|enforce [--rule <id>]   # 先檢查條目／方法／enforced 規則，有問題 exit 1 不寫檔；寫入後跑 verify
+trust-kit lessons dismiss <條目> --until <YYYY-MM-DD>   # 條目不存在或日期不合法 exit 1 不寫檔
+trust-kit lessons check --session <id>            # 本 session 觸發的條目、warn/enforce 的通過條件、待處理建議（永遠 exit 0）
+trust-kit lessons export <id> [--out <file>] [--banned a,b] [--allow a,b]   # 專案條目輸出成通用條目；含內建禁用字、repo 資料夾名、--banned 字或未知 stack key 則 exit 1 不寫檔（不檢查專案特有的 glob，輸出前自己看過）
+trust-kit corrections add --lesson <id|none> [--files a,b] [--symptom <s>] [--session <id>]
+trust-kit corrections label <id> <lesson|none> [--symptom <s>] [--dismiss]  # --dismiss 要放最後
+trust-kit candidates verify                       # 檢查 .trust/candidates/*.json（trust-kit/candidate@1）
+trust-kit candidates decide <id> --accept|--reject [--force]
+```
+
+`--root <dir>` 適用 `init`、`lessons`、`candidates`；`corrections` 以目前目錄判斷 repo。
+
+### 限制
+
+- Bash 指令不會讓 session 被算成「有寫入」：`sessionStart` 條目（例如 stale-main）的糾正記錄與 `lessons check` 只在本 session 用過 Edit／Write／MultiEdit／NotebookEdit 時才算觸發；只用 shell 改檔（`sed -i`、重新導向）不算（但若跑過符合 `commands` 的指令，仍以指令觸發）。
+- stale-main 的通過條件引用收據欄位 `tests[].kind = "e2e"`（`.trust/receipts/<sha>.json`），但 trust-kit 目前**沒有定義收據格式**，也沒有檢查它；要 `warn`／`enforce` 該方法，專案得自己實作檢查並登錄規則。
+- 提醒與 `lessons check` 都只是提醒；擋下來的是專案自己登錄在 `.trust/rules.json` 的檢查。
+
+## 搭配 pstack（挖掘新的一類錯，可選）
+
+找出「新的一類錯」交給 pstack 的 `/correct`；trust-kit 不依賴 pstack 也完整運作（沒有 pstack 時由 Claude 依紀錄手動起草候選檔，`source.tool: "manual"`）。
+
+| 項目 | 內容 |
+|---|---|
+| 來源 | 只用官方 [`cursor/plugins`](https://github.com/cursor/plugins) 的 `pstack/`（MIT）；trust-kit 不 vendored pstack |
+| 安裝範圍 | 只裝 `correct` 一個 skill（或使用者決定的子集），不整包安裝 |
+| 測試過的 pstack commit | 待試用結果 |
+| 呼叫方式 | 依 `skills/trust-lessons/SKILL.md`：工作樹乾淨才跑、要求 `/correct` 只出報告不改檔不 commit、跑完檢查工作樹、轉成 `.trust/candidates/<id>.json` 後 `trust-kit candidates verify` |
+
+- **升級 pstack**：使用者決定要升時，在新 commit 上對一份固定的範例對話與範例 `corrections.jsonl` 跑一次 `/correct`（只出報告），確認仍能轉成通過 `candidates verify` 的候選檔，再更新上表的 commit。
+- pstack skill 內的 Cursor 用語依其 `docs/harness/claude-code.md` 對照；需要改寫時放在使用者自己的 skill 目錄，不改上游。
+- **不要裝 `michael-denyer/pstack-claude`**：它的 SessionStart hook 會把任務導到 poteto-mode，與 superpowers 等主流程衝突。
+
 ## trust.config.json（放在被檢查 repo 的根目錄）
 
 ```json
@@ -126,7 +221,7 @@ trust-kit check-approval --kind <deploy-function|hosting|app-release|batch-write
 
 - `adapter`：`flutter`、`jest`、`node-test` 之一；`command`（字串陣列）可選。
 - `setup`（可選）：argv 陣列的陣列，例如 `[["npm", "ci"]]`、`[["flutter", "pub", "get"]]`。暫存 worktree 沒有安裝好的依賴，所以 red-green 會在 base 與 head 兩個 checkout 的 `<checkout>/<cwd>` 依序執行（不經 shell），只對有變更測試的 runner 執行，跑完才跑測試。任一指令失敗＝工具錯誤，訊息含 runner id、base／head、指令與 stderr 結尾。
-- `protectedPaths` 一律自動加入 `trust.config.json`、`tools/trust-kit.version`、`.trust/rules.json`、`.github/workflows/**`。
+- `protectedPaths` 一律自動加入 `trust.config.json`、`tools/trust-kit.version`、`.trust/rules.json`、`.trust/lessons.json`、`.github/workflows/**`。
 
 ## 邊界
 
@@ -138,6 +233,17 @@ trust-kit check-approval --kind <deploy-function|hosting|app-release|batch-write
 npm install
 npm test
 ```
+
+## 升級到 0.6.0
+
+- 新增經驗庫：Claude Code plugin（`.claude-plugin/`、`hooks/`、`skills/trust-lessons/`）與子指令 `init`、`lessons`、`corrections`、`candidates`，見上方「經驗庫」。不裝 plugin、不跑新子指令時，既有子指令行為不變。
+- `.trust/lessons.json` 加入自動受保護路徑：之後改它的 PR 會在審查包標出。
+- 同版併入 Vwake 試用缺口修正（PR #2）：
+  - 新設定 `itemGate.requiredApprovals`（可選）：改動碰到指定路徑而項目沒列對應核准種類時，判定為 `missing_approval`。不設就沒有影響。
+  - `screens collect` 也收 `.txt`／`.log` 文字讀回檔並比對雜湊，但不算截圖。
+  - 證據會說明「base 載不到的新模組不算紅燈」，也會說明項目的測試為什麼不在紅綠報告裡。
+  - 審查包會列出紅轉綠、但沒有被任何項目點名的測試。
+- 專案把 `tools/trust-kit.version` 與 reusable workflow 一起升到 `v0.6.0`；要啟用提醒與紀錄另外安裝 plugin（使用者層級），要把紀錄放進 repo 則在專案跑一次 `trust-kit init` 並 commit `.trust/`。
 
 ## 升級到 0.5.0
 

@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "id": "unverified-done",
+  "title": "宣稱完成但沒驗證",
+  "when": "push、部署、上傳，或宣稱修好／完成前",
+  "triggers": {
+    "commands": ["^git push\\b", "^\\s*(?!(?:grep|rg|cat|less|more|head|tail|ls|find|echo|sed|awk|git)(?:\\s|$))(?:\\S+\\s+){0,2}\\S*\\bdeploy\\b", "^\\s*(?!(?:grep|rg|cat|less|more|head|tail|ls|find|echo|sed|awk|git)(?:\\s|$))(?:\\S+\\s+){0,2}\\S*\\bupload\\b", "^\\s*(?!(?:grep|rg|cat|less|more|head|tail|ls|find|echo|sed|awk|git)(?:\\s|$))(?:\\S+\\s+){0,2}\\S*\\bpublish\\b"],
+    "correctionWords": ["沒測", "測過嗎", "沒驗證", "真的完成了嗎", "沒走過", "not tested", "did you test", "not verified", "didn't verify"]
+  },
+  "symptoms": [
+    "宣稱修好或完成，但沒重跑使用者的同一條路徑",
+    "交付的版本沒打包或沒上傳成功，使用者看不到改動",
+    "只跑部分測試或沒附證據就寫成全過",
+    "新增的分支路徑或邊界狀態完全沒測"
+  ],
+  "remedies": [
+    { "id": "evidence-receipt", "strength": "structure", "supervision": "machine", "defaultMode": "warn",
+      "condition": "push、部署或上傳前，.trust/receipts/<HEAD 完整 sha>.json 存在、commit 欄位等於 HEAD，且每筆測試紀錄都有指令與 exit 0；改到前端檔時另含至少 1 張存在且 sha256 相符的截圖。任一缺少即不通過。",
+      "setup": "接在 pre-push 與部署／上傳腳本前；收據由跑測試的同一流程產生，不手寫" },
+    { "id": "valid-red", "strength": "machine", "supervision": "machine", "defaultMode": "warn",
+      "condition": "修 bug 或新增行為的項目，新增測試在修改前的 commit 上必須以斷言失敗（編譯錯誤、找不到模組不算），在修改後通過；紅燈不是斷言失敗或修改前就通過即不通過。",
+      "setup": "用 trust-kit red-green 驗證；項目檔記錄修改前 commit 與測試指令" },
+    { "id": "post-action-readback", "strength": "runtime", "supervision": "machine", "defaultMode": "off",
+      "condition": "部署或上傳後，讀回目標環境的版本號或處理狀態；與本次 commit／版本號不符、處理失敗或讀不到即不通過。",
+      "setup": "每支部署／上傳腳本最後加讀回步驟" },
+    { "id": "path-walkthrough", "strength": "prose", "supervision": "reviewer", "defaultMode": "off",
+      "condition": "宣稱完成的回報逐條列出走過的使用者路徑與對應證據（截圖或指令輸出）；任一路徑沒有證據即警告。",
+      "setup": "reviewer 對照需求清單與回報裡的證據" }
+  ],
+  "escalation": { "windowDays": 30, "threshold": 2,
+    "suggest": [
+      { "remedy": "evidence-receipt", "to": "enforce" },
+      { "remedy": "post-action-readback", "to": "warn", "ifSymptom": "看不到" },
+      { "remedy": "path-walkthrough", "to": "warn", "ifSymptom": "沒測" }
+    ] }
+}

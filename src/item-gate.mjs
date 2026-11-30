@@ -2,7 +2,7 @@
 // The gate's config is read from the merge-base, never from the change itself, so a change cannot turn its own gate
 // off or down to `warn`.
 import path from 'node:path';
-import picomatch from 'picomatch';
+import picomatch from '../vendor/picomatch/index.js';
 import { CONFIG_FILE, parseConfig } from './config.mjs';
 import { diffNameStatus, mergeBase, resolveCommit, showFile } from './git.mjs';
 import { ITEMS_DIR, ItemError, validateItem } from './items.mjs';

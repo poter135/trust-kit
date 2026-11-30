@@ -1,0 +1,18 @@
+{
+  "name": "trust-kit",
+  "description": "Marketplace for the trust-kit Claude Code plugin",
+  "owner": {
+    "name": "trust-kit contributors"
+  },
+  "plugins": [
+    {
+      "name": "trust-kit",
+      "description": "Lessons library for Claude Code: reminders on risky edits and commands, correction log, escalation suggestions.",
+      "version": "0.6.0",
+      "source": "./",
+      "author": {
+        "name": "trust-kit contributors"
+      }
+    }
+  ]
+}

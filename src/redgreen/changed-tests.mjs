@@ -1,5 +1,5 @@
 // Which test files a change adds or modifies, per runner.
-import picomatch from 'picomatch';
+import picomatch from '../../vendor/picomatch/index.js';
 import { diffNameStatus } from '../git.mjs';
 
 /**
